@@ -26,10 +26,11 @@ const ownMeasurement = (id: number, res: express.Response) => prisma.bodyMeasure
 
 // ---------- Login con Google ----------
 app.post("/api/auth/google", async (req, res) => {
-  if (!authConfigured()) return res.status(500).json({ error: "Login no configurado en el servidor" });
+  if (!authConfigured()) return res.status(500).json({ error: "Login no configurado: falta GOOGLE_CLIENT_ID o JWT_SECRET (mínimo 16 caracteres) en el servidor" });
   const { credential } = z.object({ credential: z.string().min(10) }).parse(req.body);
   let g;
   try { g = await verifyGoogle(credential); } catch (e: any) { return res.status(401).json({ error: e.message ?? "Token inválido" }); }
+  console.log("Login Google OK, creando/buscando usuario…");
   const user = await prisma.user.upsert({
     where: { googleId: g.googleId },
     update: { email: g.email },
@@ -205,6 +206,7 @@ async function checkDb() {
       : "Causa no identificada";
     console.error(`  Causa probable: ${why}`);
   }
+  console.log(authConfigured() ? "\x1b[32m✔ Login Google configurado\x1b[0m" : "\x1b[31m✘ Login Google NO configurado: falta GOOGLE_CLIENT_ID o JWT_SECRET (mín. 16 caracteres)\x1b[0m");
   console.log(process.env.GEMINI_API_KEY ? "\x1b[32m✔ GEMINI_API_KEY configurada\x1b[0m" : "\x1b[33m⚠ Falta GEMINI_API_KEY (la lectura de fotos no funcionará)\x1b[0m");
 }
 

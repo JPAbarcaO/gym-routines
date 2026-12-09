@@ -11,7 +11,7 @@ function secret() {
 }
 
 export function authConfigured() {
-  return !!process.env.GOOGLE_CLIENT_ID && !!process.env.JWT_SECRET;
+  return !!process.env.GOOGLE_CLIENT_ID && (process.env.JWT_SECRET ?? "").length >= 16;
 }
 
 // Verifica el ID token de Google (firma, audiencia, expiración) y devuelve el perfil.

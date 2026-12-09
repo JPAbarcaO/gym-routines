@@ -72,6 +72,39 @@ app.get("/api/day-plan", async (req, res) => {
   const plan = await prisma.dayPlan.findUnique({ where: { userId_day: { userId: uid(res), day: toDay(day) } } });
   res.json({ day, category: plan?.category ?? null });
 });
+// ---------- Calendario mensual: tipo de día y % de avance por fecha ----------
+app.get("/api/calendar", async (req, res) => {
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }).parse(req.query);
+  const [y, m] = month.split("-").map(Number);
+  const from = new Date(Date.UTC(y, m - 1, 1)), to = new Date(Date.UTC(y, m, 1));
+  const [plans, logs, routines] = await Promise.all([
+    prisma.dayPlan.findMany({ where: { userId: uid(res), day: { gte: from, lt: to } } }),
+    prisma.exerciseLog.findMany({ where: { day: { gte: from, lt: to }, exercise: { routine: { userId: uid(res) } } }, include: { exercise: { include: { routine: true } } } }),
+    prisma.routine.findMany({ where: { userId: uid(res) }, include: { exercises: true } }),
+  ]);
+  const key = (d: Date) => d.toISOString().slice(0, 10);
+  const days = new Map<string, { category: string | null; done: number; target: number }>();
+  const get = (d: string) => days.get(d) ?? days.set(d, { category: null, done: 0, target: 0 }).get(d)!;
+  for (const p of plans) get(key(p.day)).category = p.category;
+  const logOf = new Map(logs.map((l) => [key(l.day) + ":" + l.exerciseId, l]));
+  for (const [d, info] of [...days]) {
+    if (!info.category) continue;
+    for (const r of routines.filter((r) => r.category === info.category))
+      for (const e of r.exercises) {
+        const l = logOf.get(d + ":" + e.id);
+        if (l?.skipped) continue;
+        const target = l?.sets ?? e.sets;
+        info.target += target; info.done += Math.min(l?.setsDone ?? 0, target);
+      }
+  }
+  // Días con series registradas pero sin plan: se cuentan solo por lo registrado.
+  for (const l of logs) {
+    const d = key(l.day), info = get(d);
+    if (info.category || l.skipped) continue;
+    info.target += l.sets; info.done += Math.min(l.setsDone, l.sets);
+  }
+  res.json([...days].map(([day, v]) => ({ day, category: v.category, setsDone: v.done, setsTarget: v.target })).sort((a, b) => a.day.localeCompare(b.day)));
+});
 app.put("/api/day-plan", async (req, res) => {
   const b = z.object({ day: dayStr, category: DayCat.nullable() }).parse(req.body);
   const where = { userId_day: { userId: uid(res), day: toDay(b.day) } };

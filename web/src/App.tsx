@@ -1,6 +1,8 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, clearToken, getToken, CATS, type Category, type Exercise, type Metric, type Measurement, type Parsed, type Profile, type Routine } from './api'
+import { api, clearToken, getToken, CATS, CAT_ICON, type Category, type Exercise, type Metric, type Measurement, type Parsed, type Profile, type Routine } from './api'
 import { notify, run, SlowServerBanner, Spinner, Toaster } from './toast'
+import { Delta, LineChart, Ring, type Pt } from './charts'
+import { Calendar } from './calendar'
 import './index.css'
 
 const num = (v: string) => (v === '' ? null : Number(v))
@@ -17,6 +19,8 @@ const exerciseCats = (day: Category, extra?: Category): Category[] => {
   const base: Category[] = day === 'FULL_BODY' ? ALL_CATS : [day, 'CORE']
   return [...new Set<Category>(extra ? [...base, extra] : base)]
 }
+
+function CatTag({ c }: { c: Category }) { return <span className={'tag ' + c}>{CAT_ICON[c]} {CATS[c]}</span> }
 
 /** 90 → "1 min 30 s", 45 → "45 s", 1200 → "20 min". */
 const fmtTime = (sec: number) => (sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} s` : ''}`)
@@ -73,6 +77,12 @@ function ProgressBar({ exs, label }: { exs: Exercise[]; label: string }) {
 }
 
 /** Botón que se deshabilita mientras su acción está en curso (evita doble envío). */
+function DayRing({ exs, label }: { exs: Exercise[]; label: string }) {
+  const { done, total, pct } = progressOf(exs)
+  if (!total) return null
+  return <Ring pct={pct} label={label} sub={`${done}/${total} series${pct === 100 ? ' · ¡día completo! 🎉' : ''}`} />
+}
+
 function Btn({ onClick, children, ...rest }: { onClick: () => Promise<unknown> | void } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'>) {
   const [busy, setBusy] = useState(false)
   return (
@@ -174,14 +184,32 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
 
 type Select = { on: boolean; ids: Set<number>; toggle: (id: number) => void }
 
+/** Historial de un ejercicio: progresión del peso (o del tiempo) por día. Se carga al abrirlo. */
+function ExerciseChart({ ex }: { ex: Exercise }) {
+  const [pts, setPts] = useState<Pt[] | null>(null)
+  useEffect(() => {
+    let alive = true
+    run(api.exerciseLogs(ex.id)).then((logs) => {
+      if (!alive || !logs) return
+      const time = ex.metric === 'TIME'
+      setPts([...logs].reverse().filter((l) => !l.skipped && (time ? l.durationSec : l.weightKg) != null).map((l) => ({ x: l.day.slice(0, 10), y: (time ? l.durationSec : l.weightKg)! })))
+    })
+    return () => { alive = false }
+  }, [ex.id, ex.metric])
+  if (pts === null) return <Spinner label="Cargando historial…" />
+  if (pts.length < 2) return <p className="muted small">Aún no hay suficientes registros: se necesitan al menos 2 días con {ex.metric === 'TIME' ? 'tiempo' : 'peso'} anotado.</p>
+  return <LineChart points={pts} unit={ex.metric === 'TIME' ? 's' : 'kg'} decimals={ex.metric === 'TIME' ? 0 : 1} label={`Progresión de ${ex.name}`} />
+}
+
 function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Exercise; day: string; routineCat: Category; select?: Select; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   const [edit, setEdit] = useState(false)
+  const [chart, setChart] = useState(false)
   const [f, setF] = useState(ex)
   if (select?.on)
     return (
       <label className={'ex pick' + (select.ids.has(ex.id) ? ' picked' : '')}>
         <input type="checkbox" checked={select.ids.has(ex.id)} onChange={() => select.toggle(ex.id)} aria-label={`Seleccionar ${ex.name}`} />
-        <span className="grow"><b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
+        <span className="grow"><b>{ex.name}</b> <CatTag c={ex.category} />
           <span className="muted"> · {ex.metric === 'TIME' ? `${ex.sets} × ${fmtTime(ex.durationSec ?? 0)}` : `${ex.sets}×${ex.reps}`}</span></span>
       </label>
     )
@@ -189,10 +217,12 @@ function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Ex
     return (
       <div className="ex">
         <div className="grow">
-          <b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
+          <b>{ex.name}</b> <CatTag c={ex.category} />
           <div className="muted">{ex.metric === 'TIME' ? `${ex.sets} × ${fmtTime(ex.durationSec ?? 0)}` : `${ex.sets}×${ex.reps}`}{ex.metric === 'WEIGHT' && ex.weightKg != null && ` · ${ex.weightKg} kg`} · realizado {ex.timesDone} {ex.timesDone === 1 ? 'vez' : 'veces'}{ex.notes && ` · ${ex.notes}`}</div>
           <SetChecks ex={ex} day={day} onUpdate={onUpdate} />
+          {chart && <ExerciseChart ex={ex} />}
         </div>
+        <button aria-label="Ver progresión" aria-pressed={chart} className={chart ? 'on' : ''} onClick={() => setChart((c) => !c)}>📈</button>
         <button aria-label="Editar ejercicio" onClick={() => { setF(ex); setEdit(true) }}>✎</button>
         <Btn className="danger" aria-label="Eliminar ejercicio" onClick={async () => { if (confirm(`¿Eliminar "${ex.name}"?`) && await run(api.delExercise(ex.id), 'Ejercicio eliminado') !== undefined) reload() }}>🗑</Btn>
       </div>
@@ -250,7 +280,7 @@ function RoutineCard({ r, day, coreLibrary, select, onUpdate, reload }: { r: Rou
   // Core ya guardado en otras rutinas y que esta todavía no tiene (se puede repetir en cualquier día).
   const addable = coreLibrary.filter((c) => !core.some((x) => x.name.toLowerCase() === c.name.toLowerCase()))
   return (
-    <section className="card">
+    <section className={'card cat-' + r.category}>
       <header>
         <input aria-label="Nombre de la rutina" className="title" defaultValue={r.name} onBlur={async (e) => {
           const name = e.target.value.trim()
@@ -333,9 +363,8 @@ function PhotoImport({ reload }: { reload: () => void }) {
   )
 }
 
-function Routines() {
+function Routines({ day, setDay }: { day: string; setDay: (d: string) => void }) {
   const [rs, setRs] = useState<Routine[] | null>(null)
-  const [day, setDay] = useState(today())
   const [plan, setPlan] = useState<Category | null | undefined>(undefined) // undefined = cargando
   const [manage, setManage] = useState(false) // vista para crear/editar todas las rutinas
   const [name, setName] = useState('')
@@ -392,7 +421,7 @@ function Routines() {
         <div className="muted">¿Qué entrenas este día?</div>
         <div className="chips" role="radiogroup" aria-label="Rutina del día">
           {DAY_CATS.map((c) => (
-            <button key={c} role="radio" aria-checked={plan === c} disabled={plan === undefined} className={plan === c && !manage ? 'on' : ''} onClick={() => choosePlan(c)}>{CATS[c]}</button>
+            <button key={c} role="radio" aria-checked={plan === c} disabled={plan === undefined} className={'cat-' + c + (plan === c && !manage ? ' on' : '')} onClick={() => choosePlan(c)}>{CAT_ICON[c]} {CATS[c]}</button>
           ))}
           <button className={manage ? 'on' : ''} aria-pressed={manage} onClick={() => setManage((m) => !m)}>⚙ Gestionar rutinas</button>
         </div>
@@ -419,7 +448,7 @@ function Routines() {
           <>
             {!manage && (
               <section className="card">
-                <ProgressBar exs={shown.flatMap((r) => r.exercises)} label={`Avance · ${CATS[plan!]}`} />
+                <DayRing exs={shown.flatMap((r) => r.exercises)} label={`Avance · ${CATS[plan!]}`} />
                 <div className="toolbar">
                   {!selecting
                     ? <button disabled={visibleIds.length === 0} onClick={() => setSelecting(true)}>☑ Seleccionar ejercicios</button>
@@ -432,7 +461,7 @@ function Routines() {
                 </div>
               </section>
             )}
-            {manage ? groups.map((g) => <div key={g.cat}><h2 className="daytitle"><span className={'tag ' + g.cat}>{CATS[g.cat]}</span></h2>{g.items.map(card)}</div>) : shown.map(card)}
+            {manage ? groups.map((g) => <div key={g.cat}><h2 className="daytitle"><CatTag c={g.cat} /></h2>{g.items.map(card)}</div>) : shown.map(card)}
           </>
         )}
       {select.on && picked.size > 0 && (
@@ -474,6 +503,9 @@ function Body() {
   }
   const saveProfile = async (p: Partial<Profile>) => { const r = await run(api.setProfile(p), 'Perfil actualizado'); if (r) setProfile(r) }
   const last = list?.[list.length - 1]
+  const prev = list && list.length > 1 ? list[list.length - 2] : undefined
+  const wPts: Pt[] = (list ?? []).map((m) => ({ x: m.date.slice(0, 10), y: m.weightKg }))
+  const fPts: Pt[] = (list ?? []).filter((m) => m.bodyFatPct != null).map((m) => ({ x: m.date.slice(0, 10), y: m.bodyFatPct! }))
   return (
     <>
       <section className="card">
@@ -497,10 +529,17 @@ function Body() {
       </section>
       {last && (
         <div className="stats">
-          <div><span>Peso</span><b>{last.weightKg} kg</b></div>
-          <div><span>% grasa{last.bodyFatMethod && ` · ${METHOD[last.bodyFatMethod]}`}</span><b>{last.bodyFatPct ?? '—'}{last.bodyFatPct != null && '%'}</b></div>
+          <div><span>Peso</span><b>{last.weightKg} kg</b><Delta now={last.weightKg} prev={prev?.weightKg} unit="kg" /></div>
+          <div><span>% grasa{last.bodyFatMethod && ` · ${METHOD[last.bodyFatMethod]}`}</span><b>{last.bodyFatPct ?? '—'}{last.bodyFatPct != null && '%'}</b><Delta now={last.bodyFatPct} prev={prev?.bodyFatPct} unit="%" /></div>
           <div><span>Último</span><b>{new Date(last.date).toLocaleDateString()}</b></div>
         </div>
+      )}
+      {(wPts.length > 1 || fPts.length > 1) && (
+        <section className="card">
+          <header><b>Evolución</b></header>
+          {wPts.length > 1 && <LineChart points={wPts} unit="kg" label="Peso" />}
+          {fPts.length > 1 && <LineChart points={fPts} unit="%" label="% de grasa" />}
+        </section>
       )}
       <section className="card">
         <header><b>{editId ? 'Editar medición' : 'Nueva medición'}</b></header>
@@ -519,10 +558,10 @@ function Body() {
       </section>
       <section className="card">
         <header><b>Historial</b></header>
-        {list === null ? <Spinner label="Cargando historial…" /> : list.length === 0 ? <p className="muted empty">Aún no hay mediciones.</p> : [...list].reverse().map((m) => (
+        {list === null ? <Spinner label="Cargando historial…" /> : list.length === 0 ? <p className="muted empty">Aún no hay mediciones.</p> : list.map((m, i) => ({ m, p: list[i - 1] })).reverse().map(({ m, p }) => (
           <div className="ex" key={m.id}>
             <div className="grow">
-              <b>{new Date(m.date).toLocaleDateString()}</b> · {m.weightKg} kg · {m.heightCm} cm · <b>{m.bodyFatPct != null ? m.bodyFatPct + '% grasa' : 'sin % grasa'}</b>
+              <b>{new Date(m.date).toLocaleDateString()}</b> · {m.weightKg} kg <Delta now={m.weightKg} prev={p?.weightKg} unit="kg" /> · {m.heightCm} cm · <b>{m.bodyFatPct != null ? m.bodyFatPct + '% grasa' : 'sin % grasa'}</b> <Delta now={m.bodyFatPct} prev={p?.bodyFatPct} unit="%" />
               <div className="muted">{[['Bícep', m.bicepsMm], ['Trícep', m.tricepsMm], ['Subescap.', m.subscapularMm], ['Suprail.', m.suprailiacMm], ['Cuello', m.neckCm], ['Cintura', m.waistCm], ['Cadera', m.hipCm], ['Pecho', m.chestCm], ['Brazo', m.armCm], ['Muslo', m.thighCm]].filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>
             </div>
             <button aria-label="Editar medición" onClick={() => { setEditId(m.id); setF({ ...blank, ...Object.fromEntries(Object.entries(m).filter(([k]) => k in blank).map(([k, v]) => [k, v == null ? '' : k === 'date' ? String(v).slice(0, 10) : String(v)])) }); scrollTo(0, 0) }}>✎</button>
@@ -578,8 +617,23 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+type Theme = 'auto' | 'light' | 'dark'
+const THEME_ICON: Record<Theme, string> = { auto: '🖥', light: '☀️', dark: '🌙' }
+const THEME_NAME: Record<Theme, string> = { auto: 'automático', light: 'claro', dark: 'oscuro' }
+/** Tema claro/oscuro/automático (sigue al sistema), recordado en el dispositivo. */
+function useTheme(): [Theme, () => void] {
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('gym_theme') as Theme) || 'auto')
+  useEffect(() => {
+    if (theme === 'auto') { document.documentElement.removeAttribute('data-theme'); localStorage.removeItem('gym_theme') }
+    else { document.documentElement.dataset.theme = theme; localStorage.setItem('gym_theme', theme) }
+  }, [theme])
+  return [theme, () => setTheme((t) => (t === 'auto' ? 'light' : t === 'light' ? 'dark' : 'auto'))]
+}
+
 export default function App() {
-  const [tab, setTab] = useState<'routines' | 'body'>('routines')
+  const [tab, setTab] = useState<'routines' | 'calendar' | 'body'>('routines')
+  const [day, setDay] = useState(today())
+  const [theme, cycleTheme] = useTheme()
   const [logged, setLogged] = useState(!!getToken())
   useEffect(() => {
     const f = () => { setLogged(false); notify('err', 'Tu sesión expiró, inicia sesión otra vez') }
@@ -595,10 +649,12 @@ export default function App() {
           <h1>🏋️ Mis rutinas</h1>
           <nav>
             <button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button>
+            <button className={tab === 'calendar' ? 'on' : ''} onClick={() => setTab('calendar')}>Calendario</button>
             <button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button>
-            <button style={{ marginLeft: 'auto' }} onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
+            <button style={{ marginLeft: 'auto' }} aria-label={`Tema: ${THEME_NAME[theme]}. Cambiar`} title={`Tema: ${THEME_NAME[theme]}`} onClick={cycleTheme}>{THEME_ICON[theme]}</button>
+            <button onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
           </nav>
-          {tab === 'routines' ? <Routines /> : <Body />}
+          {tab === 'routines' ? <Routines day={day} setDay={setDay} /> : tab === 'calendar' ? <Calendar onPick={(d) => { setDay(d); setTab('routines') }} /> : <Body />}
         </main>
       )}
     </ErrorBoundary>

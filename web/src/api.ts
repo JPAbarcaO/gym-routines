@@ -1,9 +1,13 @@
 export type Category = 'UPPER' | 'CORE' | 'LOWER' | 'FULL_BODY'
 export const CATS: Record<Category, string> = { UPPER: 'Superior', CORE: 'Core', LOWER: 'Inferior', FULL_BODY: 'Full body' }
 
+export const CAT_ICON: Record<Category, string> = { UPPER: '💪', LOWER: '🦵', FULL_BODY: '🏋️', CORE: '🎯' }
+
 export type Metric = 'WEIGHT' | 'TIME'
 export interface Exercise { id: number; routineId: number; name: string; category: Category; sets: number; reps: number; weightKg: number | null; metric: Metric; durationSec: number | null; notes: string | null; timesDone: number; progress?: Progress }
 export interface Progress { day: string; setsDone: number; setsTarget: number; weightKg: number | null; durationSec: number | null; skipped: boolean }
+export interface CalDay { day: string; category: Category | null; setsDone: number; setsTarget: number }
+export interface ExLog { day: string; setsDone: number; sets: number; weightKg: number | null; durationSec: number | null; skipped: boolean }
 export interface Routine { id: number; name: string; category: Category; exercises: Exercise[] }
 export interface Measurement { id: number; date: string; heightCm: number; weightKg: number; neckCm: number | null; waistCm: number | null; hipCm: number | null; chestCm: number | null; armCm: number | null; thighCm: number | null; bicepsMm: number | null; tricepsMm: number | null; subscapularMm: number | null; suprailiacMm: number | null; bodyFatPct: number | null; bodyFatMethod: 'DURNIN' | 'NAVY' | null }
 export interface Profile { name: string; sex: 'MALE' | 'FEMALE'; birthDate: string | null }
@@ -41,6 +45,8 @@ export const api = {
   setProfile: (p: Partial<Profile>) => req<Profile>('/profile', json('PUT', p)),
   dayPlan: (day: string) => req<{ day: string; category: Category | null }>('/day-plan?day=' + day),
   setDayPlan: (day: string, category: Category | null) => req<{ day: string; category: Category | null }>('/day-plan', json('PUT', { day, category })),
+  calendar: (month: string) => req<CalDay[]>('/calendar?month=' + month),
+  exerciseLogs: (id: number) => req<ExLog[]>(`/exercises/${id}/logs`),
   routines: (day: string) => req<Routine[]>('/routines?day=' + day),
   addRoutine: (b: { name: string; category: Category; exercises?: unknown[] }) => req<Routine>('/routines', json('POST', b)),
   editRoutine: (id: number, b: Partial<Routine>) => req('/routines/' + id, json('PATCH', b)),

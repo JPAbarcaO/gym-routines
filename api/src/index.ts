@@ -158,7 +158,14 @@ async function checkDb() {
   } catch (e: any) {
     const code = e?.code ? ` [${e.code}]` : "";
     console.error(`\x1b[31m✘ Sin conexión a la base de datos\x1b[0m${code}  ${dbTarget()}`);
-    console.error("  Revisa DATABASE_URL, la clave, que la BD esté activa y el puerto/pooler.");
+    const m = String(e?.message ?? "");
+    const why = /password authentication failed|Authentication failed/i.test(m) ? "Usuario o clave incorrectos (revisa la clave en DATABASE_URL; sin corchetes [])"
+      : /Tenant or user not found/i.test(m) ? "Usuario/proyecto incorrecto: debe ser postgres.<project-ref> en el pooler"
+      : /Can't reach|ECONNREFUSED|ENOTFOUND|timed out/i.test(m) ? "No se alcanza el host/puerto (revisa host, puerto y que el proyecto no esté pausado)"
+      : /prepared statement|pgbouncer/i.test(m) ? "Falta ?pgbouncer=true al final de DATABASE_URL (puerto 6543)"
+      : /invalid|scheme|parse/i.test(m) ? "DATABASE_URL mal formada (¿caracteres especiales en la clave sin codificar?)"
+      : "Causa no identificada";
+    console.error(`  Causa probable: ${why}`);
   }
   console.log(process.env.GEMINI_API_KEY ? "\x1b[32m✔ GEMINI_API_KEY configurada\x1b[0m" : "\x1b[33m⚠ Falta GEMINI_API_KEY (la lectura de fotos no funcionará)\x1b[0m");
 }

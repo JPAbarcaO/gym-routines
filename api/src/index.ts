@@ -1,0 +1,138 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import multer from "multer";
+import { z } from "zod";
+import { PrismaClient } from "@prisma/client";
+import { navyBodyFat } from "./bodyfat.js";
+import { parseRoutineImage } from "./ocr.js";
+
+const prisma = new PrismaClient();
+const app = express();
+app.use(cors());
+app.use(express.json());
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+// TODO(login Google): reemplazar por usuario autenticado. Mientras tanto, usuario único.
+async function currentUser() {
+  return prisma.user.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
+}
+
+const Cat = z.enum(["UPPER", "CORE", "LOWER", "FULL_BODY"]);
+const ExerciseIn = z.object({
+  name: z.string().min(1),
+  category: Cat.default("FULL_BODY"),
+  sets: z.coerce.number().int().min(1).default(3),
+  reps: z.coerce.number().int().min(1).default(10),
+  weightKg: z.coerce.number().nullable().optional(),
+  notes: z.string().nullable().optional(),
+});
+
+// ---------- Perfil ----------
+app.get("/api/profile", async (_req, res) => res.json(await currentUser()));
+app.put("/api/profile", async (req, res) => {
+  const body = z.object({ name: z.string().optional(), sex: z.enum(["MALE", "FEMALE"]).optional() }).parse(req.body);
+  await currentUser();
+  res.json(await prisma.user.update({ where: { id: 1 }, data: body }));
+});
+
+// ---------- Rutinas ----------
+app.get("/api/routines", async (_req, res) => {
+  const u = await currentUser();
+  res.json(await prisma.routine.findMany({
+    where: { userId: u.id },
+    include: { exercises: { orderBy: { id: "asc" } } },
+    orderBy: { id: "asc" },
+  }));
+});
+app.post("/api/routines", async (req, res) => {
+  const u = await currentUser();
+  const body = z.object({ name: z.string().min(1), category: Cat.default("FULL_BODY"), exercises: z.array(ExerciseIn).default([]) }).parse(req.body);
+  res.json(await prisma.routine.create({
+    data: { userId: u.id, name: body.name, category: body.category, exercises: { create: body.exercises } },
+    include: { exercises: true },
+  }));
+});
+app.patch("/api/routines/:id", async (req, res) => {
+  const body = z.object({ name: z.string().min(1).optional(), category: Cat.optional() }).parse(req.body);
+  res.json(await prisma.routine.update({ where: { id: +req.params.id }, data: body }));
+});
+app.delete("/api/routines/:id", async (req, res) => {
+  await prisma.routine.delete({ where: { id: +req.params.id } });
+  res.status(204).end();
+});
+
+// ---------- Ejercicios ----------
+app.post("/api/routines/:id/exercises", async (req, res) => {
+  const body = ExerciseIn.parse(req.body);
+  res.json(await prisma.exercise.create({ data: { ...body, routineId: +req.params.id } }));
+});
+app.patch("/api/exercises/:id", async (req, res) => {
+  const body = ExerciseIn.partial().parse(req.body);
+  res.json(await prisma.exercise.update({ where: { id: +req.params.id }, data: body }));
+});
+app.delete("/api/exercises/:id", async (req, res) => {
+  await prisma.exercise.delete({ where: { id: +req.params.id } });
+  res.status(204).end();
+});
+// Marcar como realizado: suma 1 a "veces realizadas" y guarda historial
+app.post("/api/exercises/:id/done", async (req, res) => {
+  const id = +req.params.id;
+  const ex = await prisma.exercise.findUniqueOrThrow({ where: { id } });
+  const body = z.object({ sets: z.coerce.number().int().optional(), reps: z.coerce.number().int().optional(), weightKg: z.coerce.number().nullable().optional() }).parse(req.body ?? {});
+  const [, updated] = await prisma.$transaction([
+    prisma.exerciseLog.create({ data: { exerciseId: id, sets: body.sets ?? ex.sets, reps: body.reps ?? ex.reps, weightKg: body.weightKg ?? ex.weightKg } }),
+    prisma.exercise.update({ where: { id }, data: { timesDone: { increment: 1 } } }),
+  ]);
+  res.json(updated);
+});
+app.get("/api/exercises/:id/logs", async (req, res) => {
+  res.json(await prisma.exerciseLog.findMany({ where: { exerciseId: +req.params.id }, orderBy: { doneAt: "desc" }, take: 50 }));
+});
+
+// ---------- OCR: foto manuscrita -> rutina (vista previa; el front confirma y guarda con POST /api/routines) ----------
+app.post("/api/routines/from-image", upload.single("image"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Falta el archivo 'image'" });
+  res.json(await parseRoutineImage(req.file.buffer, req.file.mimetype));
+});
+
+// ---------- Medidas corporales ----------
+const MeasIn = z.object({
+  date: z.coerce.date().optional(),
+  heightCm: z.coerce.number().positive(),
+  weightKg: z.coerce.number().positive(),
+  neckCm: z.coerce.number().positive().nullable().optional(),
+  waistCm: z.coerce.number().positive().nullable().optional(),
+  hipCm: z.coerce.number().positive().nullable().optional(),
+  chestCm: z.coerce.number().positive().nullable().optional(),
+  armCm: z.coerce.number().positive().nullable().optional(),
+  thighCm: z.coerce.number().positive().nullable().optional(),
+});
+app.get("/api/measurements", async (_req, res) => {
+  const u = await currentUser();
+  res.json(await prisma.bodyMeasurement.findMany({ where: { userId: u.id }, orderBy: { date: "asc" } }));
+});
+app.post("/api/measurements", async (req, res) => {
+  const u = await currentUser();
+  const b = MeasIn.parse(req.body);
+  const bodyFatPct = navyBodyFat(u.sex, b.heightCm, b.neckCm, b.waistCm, b.hipCm);
+  res.json(await prisma.bodyMeasurement.create({ data: { ...b, userId: u.id, bodyFatPct } }));
+});
+app.put("/api/measurements/:id", async (req, res) => {
+  const u = await currentUser();
+  const b = MeasIn.parse(req.body);
+  const bodyFatPct = navyBodyFat(u.sex, b.heightCm, b.neckCm, b.waistCm, b.hipCm);
+  res.json(await prisma.bodyMeasurement.update({ where: { id: +req.params.id }, data: { ...b, bodyFatPct } }));
+});
+app.delete("/api/measurements/:id", async (req, res) => {
+  await prisma.bodyMeasurement.delete({ where: { id: +req.params.id } });
+  res.status(204).end();
+});
+
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(err);
+  res.status(err instanceof z.ZodError ? 400 : 500).json({ error: err.message ?? "Error" });
+});
+
+const port = Number(process.env.PORT ?? 3000);
+app.listen(port, "0.0.0.0", () => console.log(`API en http://0.0.0.0:${port}`));

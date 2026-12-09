@@ -1,0 +1,10 @@
+{
+  "name": "gym-routines",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm --prefix api run dev\" \"npm --prefix web run dev\"",
+    "install:all": "npm --prefix api install && npm --prefix web install",
+    "db:push": "npm --prefix api run db:push"
+  },
+  "devDependencies": { "concurrently": "^9.0.0" }
+}

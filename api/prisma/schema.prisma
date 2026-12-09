@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Category {
+  UPPER      // superior
+  CORE
+  LOWER      // inferior
+  FULL_BODY
+}
+
+enum Sex {
+  MALE
+  FEMALE
+}
+
+model User {
+  id           Int               @id @default(autoincrement())
+  googleId     String?           @unique // login con Google (pendiente, al final)
+  email        String?           @unique
+  name         String            @default("Yo")
+  sex          Sex               @default(MALE)
+  routines     Routine[]
+  measurements BodyMeasurement[]
+}
+
+model Routine {
+  id        Int        @id @default(autoincrement())
+  userId    Int
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  category  Category   @default(FULL_BODY)
+  exercises Exercise[]
+  createdAt DateTime   @default(now())
+}
+
+model Exercise {
+  id         Int           @id @default(autoincrement())
+  routineId  Int
+  routine    Routine       @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  name       String
+  category   Category      @default(FULL_BODY)
+  sets       Int           @default(3)
+  reps       Int           @default(10)
+  weightKg   Float?
+  notes      String?
+  timesDone  Int           @default(0) // veces realizadas
+  logs       ExerciseLog[]
+}
+
+model ExerciseLog {
+  id         Int      @id @default(autoincrement())
+  exerciseId Int
+  exercise   Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  doneAt     DateTime @default(now())
+  sets       Int
+  reps       Int
+  weightKg   Float?
+}
+
+model BodyMeasurement {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date       DateTime @default(now())
+  heightCm   Float
+  weightKg   Float
+  neckCm     Float?
+  waistCm    Float?
+  hipCm      Float?
+  chestCm    Float?
+  armCm      Float?
+  thighCm    Float?
+  bodyFatPct Float?   // calculado (fórmula Navy US)
+}

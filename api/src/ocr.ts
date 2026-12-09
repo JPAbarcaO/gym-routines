@@ -19,7 +19,7 @@ Reglas: "3x12" = 3 series de 12 reps. category: UPPER=pecho/espalda/hombro/brazo
 export async function parseRoutineImage(buf: Buffer, mimeType: string): Promise<ParsedRoutine> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("Falta GEMINI_API_KEY en api/.env (gratis en https://aistudio.google.com/apikey)");
-  const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {

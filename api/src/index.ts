@@ -121,7 +121,18 @@ app.get("/api/exercises/:id/logs", async (req, res) => {
 // ---------- OCR: foto manuscrita -> rutina (vista previa; el front confirma y guarda con POST /api/routines) ----------
 app.post("/api/routines/from-image", upload.single("image"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Falta el archivo 'image'" });
-  res.json(await parseRoutineImage(req.file.buffer, req.file.mimetype));
+  try {
+    res.json(await parseRoutineImage(req.file.buffer, req.file.mimetype));
+  } catch (e: any) {
+    console.error("OCR:", e?.message);
+    const m = String(e?.message ?? "");
+    const msg = /Falta GEMINI_API_KEY/.test(m) ? "Falta GEMINI_API_KEY en el servidor"
+      : /Gemini 404/.test(m) ? "El modelo de Gemini configurado ya no está disponible (cambia GEMINI_MODEL)"
+      : /Gemini 429/.test(m) ? "Límite gratuito de Gemini alcanzado, intenta más tarde"
+      : /Gemini 40[13]/.test(m) ? "La clave de Gemini no es válida"
+      : "No se pudo leer la imagen";
+    res.status(502).json({ error: msg });
+  }
 });
 
 // ---------- Medidas corporales ----------

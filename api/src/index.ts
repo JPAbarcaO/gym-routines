@@ -74,11 +74,24 @@ app.get("/api/routines", async (req, res) => {
     where: { day: toDay(d), exercise: { routine: { userId: uid(res) } } },
   });
   const byEx = new Map(logs.map((l) => [l.exerciseId, l]));
+  // Último peso usado antes de ese día, para precargarlo.
+  const prev = await prisma.exerciseLog.findMany({
+    where: { day: { lt: toDay(d) }, weightKg: { not: null }, exercise: { routine: { userId: uid(res) } } },
+    orderBy: { day: "desc" },
+    distinct: ["exerciseId"],
+    select: { exerciseId: true, weightKg: true },
+  });
+  const prevW = new Map(prev.map((l) => [l.exerciseId, l.weightKg]));
   res.json(rs.map((r) => ({
     ...r,
     exercises: r.exercises.map((e) => ({
       ...e,
-      progress: { day: d, setsDone: byEx.get(e.id)?.setsDone ?? 0, setsTarget: byEx.get(e.id)?.sets ?? e.sets },
+      progress: {
+        day: d,
+        setsDone: byEx.get(e.id)?.setsDone ?? 0,
+        setsTarget: byEx.get(e.id)?.sets ?? e.sets,
+        weightKg: byEx.has(e.id) ? byEx.get(e.id)!.weightKg : (prevW.get(e.id) ?? e.weightKg),
+      },
     })),
   })));
 });
@@ -126,20 +139,23 @@ app.put("/api/exercises/:id/progress", async (req, res) => {
     day: dayStr,
     setsDone: z.coerce.number().int().min(0).max(50).optional(),
     setsTarget: z.coerce.number().int().min(1).max(50).optional(),
+    weightKg: z.coerce.number().min(0).max(1000).nullable().optional(),
   }).parse(req.body);
   const day = toDay(b.day);
   const cur = await prisma.exerciseLog.findUnique({ where: { exerciseId_day: { exerciseId: id, day } } });
   const target = b.setsTarget ?? cur?.sets ?? ex.sets;
   const done = Math.min(b.setsDone ?? cur?.setsDone ?? 0, target);
+  const prevLog = cur ? null : await prisma.exerciseLog.findFirst({ where: { exerciseId: id, day: { lt: day }, weightKg: { not: null } }, orderBy: { day: "desc" } });
+  const weight = b.weightKg !== undefined ? b.weightKg : cur ? cur.weightKg : (prevLog?.weightKg ?? ex.weightKg);
   await prisma.exerciseLog.upsert({
     where: { exerciseId_day: { exerciseId: id, day } },
-    update: { sets: target, setsDone: done },
-    create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: ex.weightKg },
+    update: { sets: target, setsDone: done, ...(b.weightKg !== undefined && { weightKg: b.weightKg }) },
+    create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: weight },
   });
   const [{ count }] = await prisma.$queryRaw<{ count: bigint }[]>`
     SELECT COUNT(*)::bigint AS count FROM "ExerciseLog" WHERE "exerciseId" = ${id} AND "setsDone" > 0 AND "setsDone" >= "sets"`;
   const updated = await prisma.exercise.update({ where: { id }, data: { timesDone: Number(count) } });
-  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target } });
+  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target, weightKg: weight } });
 });
 app.get("/api/exercises/:id/logs", async (req, res) => {
   await ownExercise(+req.params.id, res);

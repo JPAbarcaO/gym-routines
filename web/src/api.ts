@@ -2,7 +2,7 @@ export type Category = 'UPPER' | 'CORE' | 'LOWER' | 'FULL_BODY'
 export const CATS: Record<Category, string> = { UPPER: 'Superior', CORE: 'Core', LOWER: 'Inferior', FULL_BODY: 'Full body' }
 
 export interface Exercise { id: number; routineId: number; name: string; category: Category; sets: number; reps: number; weightKg: number | null; notes: string | null; timesDone: number; progress?: Progress }
-export interface Progress { day: string; setsDone: number; setsTarget: number }
+export interface Progress { day: string; setsDone: number; setsTarget: number; weightKg: number | null }
 export interface Routine { id: number; name: string; category: Category; exercises: Exercise[] }
 export interface Measurement { id: number; date: string; heightCm: number; weightKg: number; neckCm: number | null; waistCm: number | null; hipCm: number | null; chestCm: number | null; armCm: number | null; thighCm: number | null; bicepsMm: number | null; tricepsMm: number | null; subscapularMm: number | null; suprailiacMm: number | null; bodyFatPct: number | null; bodyFatMethod: 'DURNIN' | 'NAVY' | null }
 export interface Profile { name: string; sex: 'MALE' | 'FEMALE'; birthDate: string | null }
@@ -45,7 +45,7 @@ export const api = {
   addExercise: (rid: number, b: unknown) => req<Exercise>(`/routines/${rid}/exercises`, json('POST', b)),
   editExercise: (id: number, b: unknown) => req<Exercise>('/exercises/' + id, json('PATCH', b)),
   delExercise: (id: number) => req('/exercises/' + id, { method: 'DELETE' }),
-  progress: (id: number, b: { day: string; setsDone?: number; setsTarget?: number }) => req<Exercise>(`/exercises/${id}/progress`, json('PUT', b)),
+  progress: (id: number, b: { day: string; setsDone?: number; setsTarget?: number; weightKg?: number | null }) => req<Exercise>(`/exercises/${id}/progress`, json('PUT', b)),
   fromImage: (file: File) => { const f = new FormData(); f.append('image', file); return req<Parsed>('/routines/from-image', { method: 'POST', body: f }) },
   measurements: () => req<Measurement[]>('/measurements'),
   saveMeasurement: (b: unknown, id?: number) => req<Measurement>(id ? '/measurements/' + id : '/measurements', json(id ? 'PUT' : 'POST', b)),

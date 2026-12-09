@@ -50,14 +50,16 @@ function CatSelect({ value, onChange, label = 'Categoría' }: { value: Category;
 
 /** Un checkbox por serie del día + botón "+" para sumar una serie extra. */
 function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: Exercise) => void }) {
-  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets }
+  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg }
   const [pending, setPending] = useState(false)
-  const update = async (patch: { setsDone?: number; setsTarget?: number }) => {
+  const [kg, setKg] = useState(p.weightKg?.toString() ?? '')
+  useEffect(() => { setKg(p.weightKg?.toString() ?? '') }, [p.weightKg, day])
+  const update = async (patch: { setsDone?: number; setsTarget?: number; weightKg?: number | null }) => {
     if (pending) return
     setPending(true)
     const prev = ex
     const target = patch.setsTarget ?? p.setsTarget
-    onUpdate({ ...ex, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target } }) // optimista
+    onUpdate({ ...ex, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg } }) // optimista
     const r = await run(api.progress(ex.id, { day, ...patch }))
     if (!r) onUpdate(prev) // revierte si falló
     else {
@@ -77,6 +79,14 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
       ))}
       <button className="plus" disabled={pending || p.setsTarget >= 50} aria-label="Agregar una serie" title="Agregar una serie" onClick={() => update({ setsTarget: p.setsTarget + 1 })}>+</button>
       <span className="muted">{p.setsDone}/{p.setsTarget} series{complete && ' ✓'}</span>
+      <label className="kg">
+        <input type="number" min={0} max={1000} step="0.5" inputMode="decimal" placeholder="0" value={kg} disabled={pending}
+          aria-label={`Peso usado en ${ex.name} (kg)`}
+          onChange={(e) => setKg(e.target.value)}
+          onBlur={() => { const v = kg === '' ? null : Number(kg); if (v !== p.weightKg && (v === null || (v >= 0 && v <= 1000))) update({ weightKg: v }) }}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+        <span className="muted">kg</span>
+      </label>
     </div>
   )
 }

@@ -128,6 +128,7 @@ app.post("/api/routines/from-image", upload.single("image"), async (req, res) =>
     const m = String(e?.message ?? "");
     const msg = /Falta GEMINI_API_KEY/.test(m) ? "Falta GEMINI_API_KEY en el servidor"
       : /Gemini 404/.test(m) ? "El modelo de Gemini configurado ya no está disponible (cambia GEMINI_MODEL)"
+      : /Gemini 503/.test(m) ? "Gemini está con alta demanda ahora mismo, intenta de nuevo en un minuto"
       : /Gemini 429/.test(m) ? "Límite gratuito de Gemini alcanzado, intenta más tarde"
       : /Gemini 40[13]/.test(m) ? "La clave de Gemini no es válida"
       : "No se pudo leer la imagen";

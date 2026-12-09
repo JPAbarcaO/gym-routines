@@ -20,17 +20,24 @@ export async function parseRoutineImage(buf: Buffer, mimeType: string): Promise<
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("Falta GEMINI_API_KEY en api/.env (gratis en https://aistudio.google.com/apikey)");
   const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    {
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mimeType, data: buf.toString("base64") } }] }],
+    generationConfig: { response_mime_type: "application/json", temperature: 0 },
+  });
+  // Reintenta ante alta demanda (503) o límite momentáneo (429): 3 intentos con espera creciente.
+  let res!: Response;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mimeType, data: buf.toString("base64") } }] }],
-        generationConfig: { response_mime_type: "application/json", temperature: 0 },
-      }),
-    },
-  );
+      body,
+    });
+    if (res.ok || (res.status !== 503 && res.status !== 429)) break;
+    if (attempt < 3) {
+      console.warn(`Gemini ${res.status}, reintento ${attempt}/2…`);
+      await new Promise((r) => setTimeout(r, attempt * 3000));
+    }
+  }
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data: any = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;

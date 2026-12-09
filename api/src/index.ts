@@ -161,7 +161,7 @@ async function checkDb() {
     const m = String(e?.message ?? "");
     const why = /password authentication failed|Authentication failed/i.test(m) ? "Usuario o clave incorrectos (revisa la clave en DATABASE_URL; sin corchetes [])"
       : /Tenant or user not found/i.test(m) ? "Usuario/proyecto incorrecto: debe ser postgres.<project-ref> en el pooler"
-      : /Can't reach|ECONNREFUSED|ENOTFOUND|timed out/i.test(m) ? "No se alcanza el host/puerto (revisa host, puerto y que el proyecto no esté pausado)"
+      : /Can't reach|ECONNREFUSED|ENOTFOUND|timed out/i.test(m) ? "No se pudo conectar: revisa usuario/clave, host, puerto y que el proyecto no esté pausado"
       : /prepared statement|pgbouncer/i.test(m) ? "Falta ?pgbouncer=true al final de DATABASE_URL (puerto 6543)"
       : /invalid|scheme|parse/i.test(m) ? "DATABASE_URL mal formada (¿caracteres especiales en la clave sin codificar?)"
       : "Causa no identificada";

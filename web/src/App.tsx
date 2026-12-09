@@ -617,6 +617,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+const TABS: ['routines' | 'calendar' | 'body', string, string][] = [['routines', '🏋️', 'Rutinas'], ['calendar', '📅', 'Calendario'], ['body', '📏', 'Cuerpo']]
+
 type Theme = 'auto' | 'light' | 'dark'
 const THEME_ICON: Record<Theme, string> = { auto: '🖥', light: '☀️', dark: '🌙' }
 const THEME_NAME: Record<Theme, string> = { auto: 'automático', light: 'claro', dark: 'oscuro' }
@@ -645,17 +647,25 @@ export default function App() {
       <Toaster />
       <SlowServerBanner />
       {!logged ? <Login onLogin={() => setLogged(true)} /> : (
-        <main>
-          <h1>🏋️ Mis rutinas</h1>
-          <nav>
-            <button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button>
-            <button className={tab === 'calendar' ? 'on' : ''} onClick={() => setTab('calendar')}>Calendario</button>
-            <button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button>
-            <button style={{ marginLeft: 'auto' }} aria-label={`Tema: ${THEME_NAME[theme]}. Cambiar`} title={`Tema: ${THEME_NAME[theme]}`} onClick={cycleTheme}>{THEME_ICON[theme]}</button>
-            <button onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
-          </nav>
-          {tab === 'routines' ? <Routines day={day} setDay={setDay} /> : tab === 'calendar' ? <Calendar onPick={(d) => { setDay(d); setTab('routines') }} /> : <Body />}
-        </main>
+        <>
+          <header className="appbar">
+            <h1>🏋️ Mis rutinas</h1>
+            <div className="appbar-actions">
+              <button aria-label={`Tema: ${THEME_NAME[theme]}. Cambiar`} title={`Tema: ${THEME_NAME[theme]}`} onClick={cycleTheme}>{THEME_ICON[theme]}</button>
+              <button aria-label="Cerrar sesión" title="Cerrar sesión" onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>⎋</button>
+            </div>
+          </header>
+          <main>
+            {tab === 'routines' ? <Routines day={day} setDay={setDay} /> : tab === 'calendar' ? <Calendar onPick={(d) => { setDay(d); setTab('routines') }} /> : <Body />}
+          </main>
+          <div className="tabbar" role="navigation" aria-label="Secciones">
+            {TABS.map(([k, icon, name]) => (
+              <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => { setTab(k); scrollTo({ top: 0 }) }}>
+                <span className="ti" aria-hidden>{icon}</span><span>{name}</span>
+              </button>
+            ))}
+          </div>
+        </>
       )}
     </ErrorBoundary>
   )

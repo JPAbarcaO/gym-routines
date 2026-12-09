@@ -115,7 +115,7 @@ function Routines() {
   return (
     <>
       <div className="chips">
-        {(['ALL', ...Object.keys(CATS)] as const).map((c) => <button key={c} className={filter === c ? 'on' : ''} onClick={() => setFilter(c)}>{c === 'ALL' ? 'Todas' : CATS[c as Category]}</button>)}
+        {(['ALL', ...Object.keys(CATS)] as const).map((c) => <button key={c} className={filter === c ? 'on' : ''} onClick={() => setFilter(c as Category | 'ALL')}>{c === 'ALL' ? 'Todas' : CATS[c as Category]}</button>)}
       </div>
       <PhotoImport reload={load} />
       <div className="ex form">

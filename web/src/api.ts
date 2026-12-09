@@ -2,7 +2,7 @@ export type Category = 'UPPER' | 'CORE' | 'LOWER' | 'FULL_BODY'
 export const CATS: Record<Category, string> = { UPPER: 'Superior', CORE: 'Core', LOWER: 'Inferior', FULL_BODY: 'Full body' }
 
 export interface Exercise { id: number; routineId: number; name: string; category: Category; sets: number; reps: number; weightKg: number | null; notes: string | null; timesDone: number; progress?: Progress }
-export interface Progress { day: string; setsDone: number; setsTarget: number; weightKg: number | null }
+export interface Progress { day: string; setsDone: number; setsTarget: number; weightKg: number | null; skipped: boolean }
 export interface Routine { id: number; name: string; category: Category; exercises: Exercise[] }
 export interface Measurement { id: number; date: string; heightCm: number; weightKg: number; neckCm: number | null; waistCm: number | null; hipCm: number | null; chestCm: number | null; armCm: number | null; thighCm: number | null; bicepsMm: number | null; tricepsMm: number | null; subscapularMm: number | null; suprailiacMm: number | null; bodyFatPct: number | null; bodyFatMethod: 'DURNIN' | 'NAVY' | null }
 export interface Profile { name: string; sex: 'MALE' | 'FEMALE'; birthDate: string | null }
@@ -46,6 +46,8 @@ export const api = {
   delRoutine: (id: number) => req('/routines/' + id, { method: 'DELETE' }),
   addExercise: (rid: number, b: unknown) => req<Exercise>(`/routines/${rid}/exercises`, json('POST', b)),
   editExercise: (id: number, b: unknown) => req<Exercise>('/exercises/' + id, json('PATCH', b)),
+  skipExercises: (day: string, ids: number[], skipped: boolean) => req<{ count: number }>('/exercises/bulk/skip', json('POST', { day, ids, skipped })),
+  delExercises: (ids: number[]) => req<{ count: number }>('/exercises/bulk/delete', json('POST', { ids })),
   delExercise: (id: number) => req('/exercises/' + id, { method: 'DELETE' }),
   progress: (id: number, b: { day: string; setsDone?: number; setsTarget?: number; weightKg?: number | null }) => req<Exercise>(`/exercises/${id}/progress`, json('PUT', b)),
   fromImage: (file: File) => { const f = new FormData(); f.append('image', file); return req<Parsed>('/routines/from-image', { method: 'POST', body: f }) },

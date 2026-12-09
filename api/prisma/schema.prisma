@@ -66,6 +66,7 @@ model ExerciseLog {
   setsDone   Int      @default(0) // series marcadas como hechas
   reps       Int
   weightKg   Float?
+  skipped    Boolean  @default(false) // quitado de ese día (no se borra de la rutina)
 
   @@unique([exerciseId, day])
 }

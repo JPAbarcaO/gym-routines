@@ -106,6 +106,7 @@ app.get("/api/routines", async (req, res) => {
         day: d,
         setsDone: byEx.get(e.id)?.setsDone ?? 0,
         setsTarget: byEx.get(e.id)?.sets ?? e.sets,
+        skipped: byEx.get(e.id)?.skipped ?? false,
         weightKg: byEx.has(e.id) ? byEx.get(e.id)!.weightKg : (prevW.get(e.id) ?? e.weightKg),
       },
     })),
@@ -169,10 +170,39 @@ app.put("/api/exercises/:id/progress", async (req, res) => {
     create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: weight },
   });
   const [{ count }] = await prisma.$queryRaw<{ count: bigint }[]>`
-    SELECT COUNT(*)::bigint AS count FROM "ExerciseLog" WHERE "exerciseId" = ${id} AND "setsDone" > 0 AND "setsDone" >= "sets"`;
+    SELECT COUNT(*)::bigint AS count FROM "ExerciseLog" WHERE "exerciseId" = ${id} AND NOT "skipped" AND "setsDone" > 0 AND "setsDone" >= "sets"`;
   const updated = await prisma.exercise.update({ where: { id }, data: { timesDone: Number(count) } });
-  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target, weightKg: weight } });
+  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target, weightKg: weight, skipped: cur?.skipped ?? false } });
 });
+// Acciones en lote sobre varios ejercicios (todos deben ser del usuario).
+const Ids = z.array(z.coerce.number().int()).min(1).max(200);
+const ownedExercises = async (ids: number[], res: express.Response) => {
+  const owned = await prisma.exercise.findMany({ where: { id: { in: ids }, routine: { userId: uid(res) } } });
+  if (owned.length !== new Set(ids).size) throw Object.assign(new Error("not found"), { code: "P2025" });
+  return owned;
+};
+// Quitar (o restaurar) ejercicios de un día concreto, sin borrarlos de la rutina.
+app.post("/api/exercises/bulk/skip", async (req, res) => {
+  const b = z.object({ day: dayStr, ids: Ids, skipped: z.boolean() }).parse(req.body);
+  const owned = await ownedExercises(b.ids, res);
+  const day = toDay(b.day);
+  await prisma.$transaction(owned.map((ex) => prisma.exerciseLog.upsert({
+    where: { exerciseId_day: { exerciseId: ex.id, day } },
+    update: { skipped: b.skipped },
+    create: { exerciseId: ex.id, day, sets: ex.sets, setsDone: 0, reps: ex.reps, weightKg: ex.weightKg, skipped: b.skipped },
+  })));
+  const ids = owned.map((e) => e.id);
+  await prisma.$executeRaw`UPDATE "Exercise" e SET "timesDone" = (SELECT COUNT(*) FROM "ExerciseLog" l WHERE l."exerciseId" = e.id AND NOT l."skipped" AND l."setsDone" > 0 AND l."setsDone" >= l."sets") WHERE e.id = ANY(${ids}::int[])`;
+  res.json({ ok: true, count: ids.length });
+});
+// Eliminar definitivamente varios ejercicios.
+app.post("/api/exercises/bulk/delete", async (req, res) => {
+  const b = z.object({ ids: Ids }).parse(req.body);
+  const owned = await ownedExercises(b.ids, res);
+  await prisma.exercise.deleteMany({ where: { id: { in: owned.map((e) => e.id) } } });
+  res.json({ ok: true, count: owned.length });
+});
+
 app.get("/api/exercises/:id/logs", async (req, res) => {
   await ownExercise(+req.params.id, res);
   res.json(await prisma.exerciseLog.findMany({ where: { exerciseId: +req.params.id }, orderBy: { day: "desc" }, take: 60 }));

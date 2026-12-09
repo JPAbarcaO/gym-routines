@@ -67,7 +67,7 @@ function CatSelect({ value, onChange, label = 'Categoría', options = ALL_CATS }
  * estado confirmado por el servidor y avisa.
  */
 function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: ExPatch) => void }) {
-  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg }
+  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg, skipped: false }
   const [kg, setKg] = useState(p.weightKg?.toString() ?? '')
   useEffect(() => { setKg(p.weightKg?.toString() ?? '') }, [p.weightKg, day])
 
@@ -102,7 +102,7 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
 
   const update = (patch: SetPatch) => {
     const target = patch.setsTarget ?? p.setsTarget
-    onUpdate({ id: ex.id, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg } })
+    onUpdate({ id: ex.id, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg, skipped: p.skipped } })
     wanted.current = { ...wanted.current, ...patch }
     void flush()
   }
@@ -130,9 +130,19 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
   )
 }
 
-function ExerciseRow({ ex, day, routineCat, onUpdate, reload }: { ex: Exercise; day: string; routineCat: Category; onUpdate: (e: ExPatch) => void; reload: () => void }) {
+type Select = { on: boolean; ids: Set<number>; toggle: (id: number) => void }
+
+function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Exercise; day: string; routineCat: Category; select?: Select; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   const [edit, setEdit] = useState(false)
   const [f, setF] = useState(ex)
+  if (select?.on)
+    return (
+      <label className={'ex pick' + (select.ids.has(ex.id) ? ' picked' : '')}>
+        <input type="checkbox" checked={select.ids.has(ex.id)} onChange={() => select.toggle(ex.id)} aria-label={`Seleccionar ${ex.name}`} />
+        <span className="grow"><b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
+          <span className="muted"> · {ex.sets}×{ex.reps}</span></span>
+      </label>
+    )
   if (!edit)
     return (
       <div className="ex">
@@ -179,10 +189,10 @@ function AddExercise({ routineId, routineCat, reload }: { routineId: number; rou
   )
 }
 
-function RoutineCard({ r, day, coreLibrary, onUpdate, reload }: { r: Routine; day: string; coreLibrary: Exercise[]; onUpdate: (e: ExPatch) => void; reload: () => void }) {
+function RoutineCard({ r, day, coreLibrary, select, onUpdate, reload }: { r: Routine; day: string; coreLibrary: Exercise[]; select?: Select; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   const main = r.exercises.filter((e) => e.category !== 'CORE')
   const core = r.exercises.filter((e) => e.category === 'CORE')
-  const row = (e: Exercise) => <ExerciseRow key={e.id} ex={e} day={day} routineCat={r.category} onUpdate={onUpdate} reload={reload} />
+  const row = (e: Exercise) => <ExerciseRow key={e.id} ex={e} day={day} routineCat={r.category} select={select} onUpdate={onUpdate} reload={reload} />
   // Core ya guardado en otras rutinas y que esta todavía no tiene (se puede repetir en cualquier día).
   const addable = coreLibrary.filter((c) => !core.some((x) => x.name.toLowerCase() === c.name.toLowerCase()))
   return (
@@ -197,12 +207,12 @@ function RoutineCard({ r, day, coreLibrary, onUpdate, reload }: { r: Routine; da
         <Btn className="danger" aria-label="Eliminar rutina" onClick={async () => { if (confirm(`¿Eliminar la rutina "${r.name}" completa?`) && await run(api.delRoutine(r.id), 'Rutina eliminada') !== undefined) reload() }}>🗑</Btn>
       </header>
       <ProgressBar exs={r.exercises} label="Avance de la rutina" />
-      {r.exercises.length === 0 && <p className="muted">Sin ejercicios todavía. Agrega el primero abajo.</p>}
+      {r.exercises.length === 0 && <p className="muted">Sin ejercicios en esta vista. Agrega uno abajo.</p>}
       {main.map(row)}
       {core.length > 0 && <div className="subhead">Core</div>}
       {core.map(row)}
-      <AddExercise routineId={r.id} routineCat={r.category} reload={reload} />
-      {addable.length > 0 && (
+      {!select?.on && <AddExercise routineId={r.id} routineCat={r.category} reload={reload} />}
+      {!select?.on && addable.length > 0 && (
         <select className="corepick" aria-label="Agregar un ejercicio de core ya usado" value="" onChange={async (e) => {
           const c = addable.find((x) => String(x.id) === e.target.value)
           if (!c) return
@@ -271,11 +281,13 @@ function Routines() {
   const [manage, setManage] = useState(false) // vista para crear/editar todas las rutinas
   const [name, setName] = useState('')
   const [newCat, setNewCat] = useState<Category>('UPPER')
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
   const load = useCallback(async () => {
     const r = await run(api.routines(day))
     if (r) setRs(r)
   }, [day])
-  useEffect(() => { setRs(null); load() }, [load])
+  useEffect(() => { setRs(null); setSelecting(false); setPicked(new Set()); load() }, [load])
   useEffect(() => {
     let alive = true
     setPlan(undefined)
@@ -291,11 +303,23 @@ function Routines() {
     if (!r) setPlan(prev)
   }
   const patch = (u: ExPatch) => u.progress && u.progress.day !== day ? undefined : setRs((cur) => cur && cur.map((r) => ({ ...r, exercises: r.exercises.map((e) => (e.id === u.id ? { ...e, ...u } : e)) })))
-  const shown = (rs ?? []).filter((r) => manage || r.category === plan)
+  // En la vista diaria se ocultan los ejercicios quitados de ese día.
+  const planRoutines = (rs ?? []).filter((r) => r.category === plan)
+  const removed = planRoutines.flatMap((r) => r.exercises).filter((e) => e.progress?.skipped)
+  const shown = (manage ? rs ?? [] : planRoutines).map((r) => (manage ? r : { ...r, exercises: r.exercises.filter((e) => !e.progress?.skipped) }))
+  const visibleIds = shown.flatMap((r) => r.exercises.map((e) => e.id))
+  const select: Select = { on: selecting && !manage, ids: picked, toggle: (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n }) }
+  const endSelect = () => { setSelecting(false); setPicked(new Set()) }
+  const bulk = async (kind: 'skip' | 'delete') => {
+    const ids = [...picked]
+    if (kind === 'delete' && !confirm(`¿Eliminar DEFINITIVAMENTE ${ids.length} ejercicio(s)? Se borran de la rutina y de todos los días.`)) return
+    const r = await run(kind === 'skip' ? api.skipExercises(day, ids, true) : api.delExercises(ids), kind === 'skip' ? `${ids.length} ejercicio(s) quitado(s) de este día` : `${ids.length} ejercicio(s) eliminado(s)`)
+    if (r) { endSelect(); load() }
+  }
   // Core usados en cualquier rutina, sin repetir nombre, para reutilizarlos en otras.
   const coreLibrary = [...new Map((rs ?? []).flatMap((r) => r.exercises).filter((e) => e.category === 'CORE').map((e) => [e.name.toLowerCase(), e])).values()]
   const groups = DAY_CATS.map((c) => ({ cat: c, items: shown.filter((r) => r.category === c) })).filter((g) => g.items.length)
-  const card = (r: Routine) => <RoutineCard key={r.id} r={r} day={day} coreLibrary={coreLibrary} onUpdate={patch} reload={load} />
+  const card = (r: Routine) => <RoutineCard key={r.id} r={r} day={day} coreLibrary={coreLibrary} select={select} onUpdate={patch} reload={load} />
   return (
     <>
       <div className="daybar">
@@ -334,10 +358,30 @@ function Routines() {
           <p className="muted empty">{manage ? 'Aún no tienes rutinas. Crea una arriba o importa una foto.' : <>No tienes rutinas de {CATS[plan!]}. <button onClick={() => setManage(true)}>Crear una</button></>}</p>
         ) : (
           <>
-            {!manage && <section className="card"><ProgressBar exs={shown.flatMap((r) => r.exercises)} label={`Avance · ${CATS[plan!]}`} /></section>}
+            {!manage && (
+              <section className="card">
+                <ProgressBar exs={shown.flatMap((r) => r.exercises)} label={`Avance · ${CATS[plan!]}`} />
+                <div className="toolbar">
+                  {!selecting
+                    ? <button disabled={visibleIds.length === 0} onClick={() => setSelecting(true)}>☑ Seleccionar ejercicios</button>
+                    : <><b>{picked.size} seleccionado(s)</b>
+                        <button onClick={() => setPicked(new Set(picked.size === visibleIds.length ? [] : visibleIds))}>{picked.size === visibleIds.length ? 'Ninguno' : 'Todos'}</button>
+                        <button onClick={endSelect}>Cancelar</button></>}
+                  {removed.length > 0 && !selecting && (
+                    <Btn onClick={async () => { const r = await run(api.skipExercises(day, removed.map((e) => e.id), false), 'Ejercicios restaurados'); if (r) load() }}>↺ Restaurar {removed.length} quitado(s)</Btn>
+                  )}
+                </div>
+              </section>
+            )}
             {manage ? groups.map((g) => <div key={g.cat}><h2 className="daytitle"><span className={'tag ' + g.cat}>{CATS[g.cat]}</span></h2>{g.items.map(card)}</div>) : shown.map(card)}
           </>
         )}
+      {select.on && picked.size > 0 && (
+        <div className="actionbar" role="region" aria-label="Acciones sobre la selección">
+          <Btn className="ok" onClick={() => bulk('skip')}>Quitar de este día ({picked.size})</Btn>
+          <Btn className="danger" onClick={() => bulk('delete')}>Eliminar definitivamente</Btn>
+        </div>
+      )}
     </>
   )
 }

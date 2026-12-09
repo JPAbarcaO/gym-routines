@@ -160,7 +160,9 @@ app.delete("/api/measurements/:id", async (req, res) => {
 
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error(err);
-  res.status(err instanceof z.ZodError ? 400 : err?.code === "P2025" ? 404 : 500).json({ error: err.message ?? "Error" });
+  if (err instanceof z.ZodError) return res.status(400).json({ error: "Datos inválidos" });
+  if (err?.code === "P2025") return res.status(404).json({ error: "No encontrado" });
+  res.status(500).json({ error: "Error interno" });
 });
 
 const port = Number(process.env.PORT ?? 3000);

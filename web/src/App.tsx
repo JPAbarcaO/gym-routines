@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, clearToken, getToken, CATS, type Category, type Exercise, type Measurement, type Parsed, type Profile, type Routine } from './api'
 import { notify, run, SlowServerBanner, Spinner, Toaster } from './toast'
 import './index.css'
@@ -8,6 +8,9 @@ const fmt = (d: Date) => d.toLocaleDateString('en-CA') // YYYY-MM-DD en hora loc
 const today = () => fmt(new Date())
 const shiftDay = (day: string, n: number) => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return fmt(d) }
 const dayLabel = (day: string) => new Date(day + 'T12:00:00').toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })
+
+type ExPatch = Partial<Exercise> & { id: number }
+type SetPatch = { setsDone?: number; setsTarget?: number; weightKg?: number | null }
 
 /** Avance = series hechas / series objetivo del día (se actualiza al marcar cada checkbox). */
 const progressOf = (exs: Exercise[]) => {
@@ -48,39 +51,66 @@ function CatSelect({ value, onChange, label = 'Categoría' }: { value: Category;
   )
 }
 
-/** Un checkbox por serie del día + botón "+" para sumar una serie extra. */
-function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: Exercise) => void }) {
+/**
+ * Un checkbox por serie del día + botón "+" para sumar una serie extra + peso usado.
+ * Guardado asíncrono: la pantalla cambia al instante (optimista) y los cambios se envían en
+ * segundo plano, uno a la vez y agrupados (gana el último estado). Si falla, vuelve al último
+ * estado confirmado por el servidor y avisa.
+ */
+function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: ExPatch) => void }) {
   const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg }
-  const [pending, setPending] = useState(false)
   const [kg, setKg] = useState(p.weightKg?.toString() ?? '')
   useEffect(() => { setKg(p.weightKg?.toString() ?? '') }, [p.weightKg, day])
-  const update = async (patch: { setsDone?: number; setsTarget?: number; weightKg?: number | null }) => {
-    if (pending) return
-    setPending(true)
-    const prev = ex
-    const target = patch.setsTarget ?? p.setsTarget
-    onUpdate({ ...ex, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg } }) // optimista
-    const r = await run(api.progress(ex.id, { day, ...patch }))
-    if (!r) onUpdate(prev) // revierte si falló
-    else {
-      onUpdate({ ...ex, ...r })
-      if (r.progress && r.progress.setsDone >= r.progress.setsTarget && p.setsDone < p.setsTarget) notify('ok', `¡${ex.name} completado! 💪`)
+
+  const wanted = useRef<SetPatch>({})
+  const running = useRef(false)
+  const confirmed = useRef(ex)
+  useEffect(() => { if (!running.current) confirmed.current = ex }, [ex])
+
+  const flush = async () => {
+    if (running.current) return
+    running.current = true
+    try {
+      while (Object.keys(wanted.current).length) {
+        const batch = wanted.current
+        wanted.current = {}
+        const before = confirmed.current
+        const r = await run(api.progress(ex.id, { day, ...batch }))
+        if (!r) { // falló: descartar lo pendiente y volver a lo confirmado
+          wanted.current = {}
+          onUpdate({ id: ex.id, progress: before.progress, timesDone: before.timesDone })
+          return
+        }
+        confirmed.current = { ...before, ...r }
+        if (r.progress && r.progress.setsDone >= r.progress.setsTarget && !(before.progress && before.progress.setsDone >= before.progress.setsTarget))
+          notify('ok', `¡${ex.name} completado! 💪`)
+      }
+      onUpdate({ id: ex.id, timesDone: confirmed.current.timesDone }) // sin pisar lo que el usuario marcó mientras tanto
+    } finally {
+      running.current = false
     }
-    setPending(false)
   }
+
+  const update = (patch: SetPatch) => {
+    const target = patch.setsTarget ?? p.setsTarget
+    onUpdate({ id: ex.id, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg } })
+    wanted.current = { ...wanted.current, ...patch }
+    void flush()
+  }
+
   const complete = p.setsDone >= p.setsTarget
   return (
     <div className={'sets' + (complete ? ' complete' : '')}>
       {Array.from({ length: p.setsTarget }, (_, i) => (
         <label key={i} className="setbox" title={`Serie ${i + 1}`}>
-          <input type="checkbox" checked={i < p.setsDone} disabled={pending} aria-label={`Serie ${i + 1} de ${p.setsTarget}`}
+          <input type="checkbox" checked={i < p.setsDone} aria-label={`Serie ${i + 1} de ${p.setsTarget}`}
             onChange={(e) => update({ setsDone: e.target.checked ? i + 1 : i })} />
         </label>
       ))}
-      <button className="plus" disabled={pending || p.setsTarget >= 50} aria-label="Agregar una serie" title="Agregar una serie" onClick={() => update({ setsTarget: p.setsTarget + 1 })}>+</button>
+      <button className="plus" disabled={p.setsTarget >= 50} aria-label="Agregar una serie" title="Agregar una serie" onClick={() => update({ setsTarget: p.setsTarget + 1 })}>+</button>
       <span className="muted">{p.setsDone}/{p.setsTarget} series{complete && ' ✓'}</span>
       <label className="kg">
-        <input type="number" min={0} max={1000} step="0.5" inputMode="decimal" placeholder="0" value={kg} disabled={pending}
+        <input type="number" min={0} max={1000} step="0.5" inputMode="decimal" placeholder="0" value={kg}
           aria-label={`Peso usado en ${ex.name} (kg)`}
           onChange={(e) => setKg(e.target.value)}
           onBlur={() => { const v = kg === '' ? null : Number(kg); if (v !== p.weightKg && (v === null || (v >= 0 && v <= 1000))) update({ weightKg: v }) }}
@@ -91,7 +121,7 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
   )
 }
 
-function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string; onUpdate: (e: Exercise) => void; reload: () => void }) {
+function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   const [edit, setEdit] = useState(false)
   const [f, setF] = useState(ex)
   if (!edit)
@@ -140,7 +170,7 @@ function AddExercise({ routineId, reload }: { routineId: number; reload: () => v
   )
 }
 
-function RoutineCard({ r, day, onUpdate, reload }: { r: Routine; day: string; onUpdate: (e: Exercise) => void; reload: () => void }) {
+function RoutineCard({ r, day, onUpdate, reload }: { r: Routine; day: string; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   return (
     <section className="card">
       <header>
@@ -211,7 +241,7 @@ function Routines() {
     if (r) setRs(r)
   }, [day])
   useEffect(() => { setRs(null); load() }, [load])
-  const patch = (u: Exercise) => setRs((cur) => cur && cur.map((r) => ({ ...r, exercises: r.exercises.map((e) => (e.id === u.id ? { ...e, ...u } : e)) })))
+  const patch = (u: ExPatch) => u.progress && u.progress.day !== day ? undefined : setRs((cur) => cur && cur.map((r) => ({ ...r, exercises: r.exercises.map((e) => (e.id === u.id ? { ...e, ...u } : e)) })))
   const shown = (rs ?? []).filter((r) => filter === 'ALL' || r.category === filter || r.exercises.some((e) => e.category === filter))
   return (
     <>

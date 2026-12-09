@@ -174,7 +174,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   console.error(err);
   if (err instanceof z.ZodError) return res.status(400).json({ error: "Datos inválidos" });
   if (err?.code === "P2025") return res.status(404).json({ error: "No encontrado" });
-  res.status(500).json({ error: "Error interno" });
+  res.status(500).json({ error: `Error interno (${err?.name ?? "Error"}${err?.code ? " " + err.code : ""})` });
 });
 
 const port = Number(process.env.PORT ?? 3000);

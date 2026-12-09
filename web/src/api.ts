@@ -7,14 +7,22 @@ export interface Measurement { id: number; date: string; heightCm: number; weigh
 export interface Profile { name: string; sex: 'MALE' | 'FEMALE' }
 export interface Parsed { routineName: string; exercises: Omit<Exercise, 'id' | 'routineId' | 'timesDone'>[] }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch((import.meta.env.VITE_API_URL ?? '') + '/api' + path, init)
+const TOKEN_KEY = 'gym_token'
+export const getToken = () => localStorage.getItem(TOKEN_KEY)
+export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
+
+async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken()
+  const headers = { ...(init.headers as Record<string, string>), ...(token ? { Authorization: 'Bearer ' + token } : {}) }
+  const r = await fetch((import.meta.env.VITE_API_URL ?? '') + '/api' + path, { ...init, headers })
+  if (r.status === 401 && path !== '/auth/google') { clearToken(); window.dispatchEvent(new Event('gym-logout')) }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText)
   return r.status === 204 ? (undefined as T) : r.json()
 }
 const json = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
 export const api = {
+  loginGoogle: async (credential: string) => { const r = await req<{ token: string; user: { name: string; email: string } }>('/auth/google', json('POST', { credential })); localStorage.setItem(TOKEN_KEY, r.token); return r },
   profile: () => req<Profile>('/profile'),
   setProfile: (p: Partial<Profile>) => req<Profile>('/profile', json('PUT', p)),
   routines: () => req<Routine[]>('/routines'),

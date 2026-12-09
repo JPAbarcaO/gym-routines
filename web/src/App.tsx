@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, CATS, type Category, type Exercise, type Measurement, type Parsed, type Profile, type Routine } from './api'
+import { api, clearToken, getToken, CATS, type Category, type Exercise, type Measurement, type Parsed, type Profile, type Routine } from './api'
 import './index.css'
 
 const num = (v: string) => (v === '' ? null : Number(v))
@@ -193,12 +193,48 @@ function Body() {
   )
 }
 
+declare global { interface Window { google?: any } }
+
+function Login({ onLogin }: { onLogin: () => void }) {
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
+    if (!clientId) { setErr('Falta VITE_GOOGLE_CLIENT_ID'); return }
+    let tries = 0
+    const t = setInterval(() => {
+      if (!window.google?.accounts?.id) { if (++tries > 50) { clearInterval(t); setErr('No se pudo cargar Google') } return }
+      clearInterval(t)
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (r: { credential: string }) => { try { await api.loginGoogle(r.credential); onLogin() } catch (e) { setErr((e as Error).message) } },
+      })
+      window.google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'es' })
+    }, 100)
+    return () => clearInterval(t)
+  }, [onLogin])
+  return (
+    <main style={{ textAlign: 'center', marginTop: '20vh' }}>
+      <h1>🏋️ Mis rutinas</h1>
+      <p className="muted">Inicia sesión para continuar</p>
+      <div id="gbtn" style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }} />
+      {err && <p className="error">{err}</p>}
+    </main>
+  )
+}
+
 export default function App() {
   const [tab, setTab] = useState<'routines' | 'body'>('routines')
+  const [logged, setLogged] = useState(!!getToken())
+  useEffect(() => { const f = () => setLogged(false); window.addEventListener('gym-logout', f); return () => window.removeEventListener('gym-logout', f) }, [])
+  if (!logged) return <Login onLogin={() => setLogged(true)} />
   return (
     <main>
       <h1>🏋️ Mis rutinas</h1>
-      <nav><button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button><button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button></nav>
+      <nav>
+        <button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button>
+        <button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button>
+        <button style={{ marginLeft: 'auto' }} onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
+      </nav>
       {tab === 'routines' ? <Routines /> : <Body />}
     </main>
   )

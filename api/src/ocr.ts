@@ -37,3 +37,29 @@ export async function parseRoutineImage(buf: Buffer, mimeType: string): Promise<
   if (!text) throw new Error("Gemini no devolvió texto");
   return JSON.parse(text.replace(/^```json\s*|```$/g, "").trim());
 }
+
+// Consulta metadatos del modelo (no consume cuota de generación) para saber si está disponible.
+export async function checkGeminiModel(): Promise<{ ok: boolean; model: string; detail: string }> {
+  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return { ok: false, model, detail: "falta GEMINI_API_KEY" };
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}`, {
+      headers: { "x-goog-api-key": key },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const d: any = await res.json();
+      const methods: string[] = d.supportedGenerationMethods ?? [];
+      return methods.includes("generateContent")
+        ? { ok: true, model, detail: "disponible para generateContent" }
+        : { ok: false, model, detail: "existe pero no soporta generateContent" };
+    }
+    if (res.status === 404) return { ok: false, model, detail: "modelo NO disponible (404): cambia GEMINI_MODEL" };
+    if (res.status === 400 || res.status === 401 || res.status === 403) return { ok: false, model, detail: `clave rechazada (${res.status}): revisa GEMINI_API_KEY` };
+    if (res.status === 429) return { ok: true, model, detail: "disponible (límite temporal de cuota, 429)" };
+    return { ok: false, model, detail: `respuesta inesperada ${res.status}` };
+  } catch {
+    return { ok: false, model, detail: "no se pudo contactar a Google (red/tiempo agotado)" };
+  }
+}

@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "db:push": "prisma db push",
-    "build": "tsc"
+    "build": "prisma generate && tsc",
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "@prisma/client": "^6.0.0",

@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: gym-api
+    runtime: node
+    plan: free
+    rootDir: api
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL   # Supabase: Transaction pooler (puerto 6543) + ?pgbouncer=true
+        sync: false
+      - key: DIRECT_URL     # Supabase: conexión directa / Session pooler (5432), para db push
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: CORS_ORIGIN    # https://TU-APP.vercel.app
+        sync: false

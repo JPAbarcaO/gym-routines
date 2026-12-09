@@ -9,7 +9,8 @@ import { parseRoutineImage } from "./ocr.js";
 
 const prisma = new PrismaClient();
 const app = express();
-app.use(cors());
+app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? true }));
+app.get("/health", (_req, res) => res.json({ ok: true }));
 app.use(express.json());
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 

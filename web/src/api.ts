@@ -8,7 +8,7 @@ export interface Profile { name: string; sex: 'MALE' | 'FEMALE' }
 export interface Parsed { routineName: string; exercises: Omit<Exercise, 'id' | 'routineId' | 'timesDone'>[] }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch('/api' + path, init)
+  const r = await fetch((import.meta.env.VITE_API_URL ?? '') + '/api' + path, init)
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText)
   return r.status === 204 ? (undefined as T) : r.json()
 }

@@ -4,7 +4,7 @@ import cors from "cors";
 import multer from "multer";
 import { z } from "zod";
 import { PrismaClient } from "@prisma/client";
-import { navyBodyFat } from "./bodyfat.js";
+import { ageAt, durninBodyFat, navyBodyFat } from "./bodyfat.js";
 import { parseRoutineImage } from "./ocr.js";
 import { authConfigured, requireAuth, signToken, verifyGoogle } from "./auth.js";
 
@@ -53,7 +53,7 @@ const ExerciseIn = z.object({
 // ---------- Perfil ----------
 app.get("/api/profile", async (_req, res) => res.json(await me(res)));
 app.put("/api/profile", async (req, res) => {
-  const body = z.object({ name: z.string().optional(), sex: z.enum(["MALE", "FEMALE"]).optional() }).parse(req.body);
+  const body = z.object({ name: z.string().optional(), sex: z.enum(["MALE", "FEMALE"]).optional(), birthDate: z.coerce.date().nullable().optional() }).parse(req.body);
   res.json(await prisma.user.update({ where: { id: uid(res) }, data: body }));
 });
 
@@ -134,7 +134,20 @@ const MeasIn = z.object({
   chestCm: z.coerce.number().positive().nullable().optional(),
   armCm: z.coerce.number().positive().nullable().optional(),
   thighCm: z.coerce.number().positive().nullable().optional(),
+  bicepsMm: z.coerce.number().positive().nullable().optional(),
+  tricepsMm: z.coerce.number().positive().nullable().optional(),
+  subscapularMm: z.coerce.number().positive().nullable().optional(),
+  suprailiacMm: z.coerce.number().positive().nullable().optional(),
 });
+// Prioridad: pliegues (Durnin-Womersley, requiere fecha de nacimiento) y si no, circunferencias (Navy).
+function calcBodyFat(u: { sex: "MALE" | "FEMALE"; birthDate: Date | null }, b: z.infer<typeof MeasIn>) {
+  if (u.birthDate) {
+    const v = durninBodyFat(u.sex, ageAt(u.birthDate, b.date ?? new Date()), b.bicepsMm, b.tricepsMm, b.subscapularMm, b.suprailiacMm);
+    if (v != null) return { bodyFatPct: v, bodyFatMethod: "DURNIN" };
+  }
+  const n = navyBodyFat(u.sex, b.heightCm, b.neckCm, b.waistCm, b.hipCm);
+  return { bodyFatPct: n, bodyFatMethod: n != null ? "NAVY" : null };
+}
 app.get("/api/measurements", async (_req, res) => {
   const u = { id: uid(res) };
   res.json(await prisma.bodyMeasurement.findMany({ where: { userId: u.id }, orderBy: { date: "asc" } }));
@@ -142,15 +155,13 @@ app.get("/api/measurements", async (_req, res) => {
 app.post("/api/measurements", async (req, res) => {
   const u = await me(res);
   const b = MeasIn.parse(req.body);
-  const bodyFatPct = navyBodyFat(u.sex, b.heightCm, b.neckCm, b.waistCm, b.hipCm);
-  res.json(await prisma.bodyMeasurement.create({ data: { ...b, userId: u.id, bodyFatPct } }));
+  res.json(await prisma.bodyMeasurement.create({ data: { ...b, userId: u.id, ...calcBodyFat(u, b) } }));
 });
 app.put("/api/measurements/:id", async (req, res) => {
   const u = await me(res);
   await ownMeasurement(+req.params.id, res);
   const b = MeasIn.parse(req.body);
-  const bodyFatPct = navyBodyFat(u.sex, b.heightCm, b.neckCm, b.waistCm, b.hipCm);
-  res.json(await prisma.bodyMeasurement.update({ where: { id: +req.params.id }, data: { ...b, bodyFatPct } }));
+  res.json(await prisma.bodyMeasurement.update({ where: { id: +req.params.id }, data: { ...b, ...calcBodyFat(u, b) } }));
 });
 app.delete("/api/measurements/:id", async (req, res) => {
   await ownMeasurement(+req.params.id, res);

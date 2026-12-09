@@ -26,6 +26,7 @@ model User {
   email        String?           @unique
   name         String            @default("Yo")
   sex          Sex               @default(MALE)
+  birthDate    DateTime?         // para Durnin-Womersley (depende de la edad)
   routines     Routine[]
   measurements BodyMeasurement[]
 }
@@ -77,5 +78,10 @@ model BodyMeasurement {
   chestCm    Float?
   armCm      Float?
   thighCm    Float?
-  bodyFatPct Float?   // calculado (fórmula Navy US)
+  bicepsMm      Float? // pliegue bicipital
+  tricepsMm     Float? // pliegue tricipital
+  subscapularMm Float? // pliegue subescapular
+  suprailiacMm  Float? // pliegue suprailíaco
+  bodyFatPct    Float? // calculado
+  bodyFatMethod String? // "DURNIN" | "NAVY"
 }

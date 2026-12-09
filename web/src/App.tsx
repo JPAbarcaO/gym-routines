@@ -127,15 +127,20 @@ function Routines() {
   )
 }
 
-const FIELDS = [
-  ['heightCm', 'Talla (cm)'], ['weightKg', 'Peso (kg)'], ['neckCm', 'Cuello'], ['waistCm', 'Cintura (ombligo)'],
-  ['hipCm', 'Cadera'], ['chestCm', 'Pecho'], ['armCm', 'Brazo'], ['thighCm', 'Muslo'],
+const MAIN = [
+  ['heightCm', 'Altura (cm)'], ['weightKg', 'Peso (kg)'],
+  ['bicepsMm', 'Pliegue bicipital (mm)'], ['tricepsMm', 'Pliegue tricipital (mm)'],
+  ['subscapularMm', 'Pliegue subescapular (mm)'], ['suprailiacMm', 'Pliegue suprailíaco (mm)'],
 ] as const
+const OPTIONAL = [
+  ['neckCm', 'Cuello'], ['waistCm', 'Cintura (ombligo)'], ['hipCm', 'Cadera'], ['chestCm', 'Pecho'], ['armCm', 'Brazo'], ['thighCm', 'Muslo'],
+] as const
+const METHOD = { DURNIN: 'Durnin-Womersley', NAVY: 'Navy' }
 
 function Body() {
   const [list, setList] = useState<Measurement[]>([])
   const [profile, setProfile] = useState<Profile>()
-  const blank = { date: new Date().toISOString().slice(0, 10), heightCm: '', weightKg: '', neckCm: '', waistCm: '', hipCm: '', chestCm: '', armCm: '', thighCm: '' }
+  const blank = { date: new Date().toISOString().slice(0, 10), heightCm: '', weightKg: '', neckCm: '', waistCm: '', hipCm: '', chestCm: '', armCm: '', thighCm: '', bicepsMm: '', tricepsMm: '', subscapularMm: '', suprailiacMm: '' }
   const [f, setF] = useState<Record<string, string>>(blank)
   const [editId, setEditId] = useState<number>()
   const [err, setErr] = useState('')
@@ -152,17 +157,24 @@ function Body() {
   return (
     <>
       <section className="card">
-        <header><b>Sexo (para el cálculo de % grasa)</b>
-          <select value={profile?.sex ?? 'MALE'} onChange={async (e) => setProfile(await api.setProfile({ sex: e.target.value as Profile['sex'] }))}>
-            <option value="MALE">Hombre</option><option value="FEMALE">Mujer</option>
-          </select>
-        </header>
-        <p className="muted">% grasa = fórmula Navy US: requiere talla, cuello y cintura (mujer: también cadera). Medir cintura a la altura del ombligo.</p>
+        <header><b>Perfil (para calcular % de grasa)</b></header>
+        <div className="grid">
+          <label>Sexo
+            <select value={profile?.sex ?? 'MALE'} onChange={async (e) => setProfile(await api.setProfile({ sex: e.target.value as Profile['sex'] }))}>
+              <option value="MALE">Hombre</option><option value="FEMALE">Mujer</option>
+            </select>
+          </label>
+          <label>Fecha de nacimiento
+            <input type="date" value={profile?.birthDate?.slice(0, 10) ?? ''} onChange={async (e) => setProfile(await api.setProfile({ birthDate: e.target.value || null }))} />
+          </label>
+        </div>
+        <p className="muted">% grasa por los 4 pliegues (Durnin-Womersley) → necesita fecha de nacimiento. Si no hay pliegues, usa circunferencias (Navy US).</p>
+        {profile && !profile.birthDate && <p className="error">Falta tu fecha de nacimiento: sin ella no se calcula con pliegues.</p>}
       </section>
       {last && (
         <div className="stats">
           <div><span>Peso</span><b>{last.weightKg} kg</b></div>
-          <div><span>% grasa</span><b>{last.bodyFatPct ?? '—'}{last.bodyFatPct != null && '%'}</b></div>
+          <div><span>% grasa{last.bodyFatMethod && ` · ${METHOD[last.bodyFatMethod]}`}</span><b>{last.bodyFatPct ?? '—'}{last.bodyFatPct != null && '%'}</b></div>
           <div><span>Último</span><b>{new Date(last.date).toLocaleDateString()}</b></div>
         </div>
       )}
@@ -170,8 +182,14 @@ function Body() {
         <header><b>{editId ? 'Editar medición' : 'Nueva medición'}</b></header>
         <div className="grid">
           <label>Fecha<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
-          {FIELDS.map(([k, l]) => <label key={k}>{l}<input type="number" step="0.1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+          {MAIN.map(([k, l]) => <label key={k}>{l}<input type="number" step="0.1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
         </div>
+        <details style={{ marginBottom: 8 }}>
+          <summary className="muted">Circunferencias (opcional)</summary>
+          <div className="grid" style={{ marginTop: 8 }}>
+            {OPTIONAL.map(([k, l]) => <label key={k}>{l} (cm)<input type="number" step="0.1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+          </div>
+        </details>
         {err && <p className="error">{err}</p>}
         <button className="ok" onClick={save}>{editId ? 'Actualizar' : 'Guardar'}</button>
         {editId && <button onClick={() => { setEditId(undefined); setF(blank) }}>Cancelar</button>}
@@ -182,7 +200,7 @@ function Body() {
           <div className="ex" key={m.id}>
             <div className="grow">
               <b>{new Date(m.date).toLocaleDateString()}</b> · {m.weightKg} kg · {m.heightCm} cm · <b>{m.bodyFatPct != null ? m.bodyFatPct + '% grasa' : 'sin % grasa'}</b>
-              <div className="muted">{[['Cuello', m.neckCm], ['Cintura', m.waistCm], ['Cadera', m.hipCm], ['Pecho', m.chestCm], ['Brazo', m.armCm], ['Muslo', m.thighCm]].filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>
+              <div className="muted">{[['Bícep', m.bicepsMm], ['Trícep', m.tricepsMm], ['Subescap.', m.subscapularMm], ['Suprail.', m.suprailiacMm], ['Cuello', m.neckCm], ['Cintura', m.waistCm], ['Cadera', m.hipCm], ['Pecho', m.chestCm], ['Brazo', m.armCm], ['Muslo', m.thighCm]].filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>
             </div>
             <button onClick={() => { setEditId(m.id); setF({ ...blank, ...Object.fromEntries(Object.entries(m).filter(([k]) => k in blank).map(([k, v]) => [k, v == null ? '' : k === 'date' ? String(v).slice(0, 10) : String(v)])) }); scrollTo(0, 0) }}>✎</button>
             <button className="danger" onClick={async () => { if (confirm('¿Eliminar medición?')) { await api.delMeasurement(m.id); load() } }}>🗑</button>

@@ -3,8 +3,8 @@ export const CATS: Record<Category, string> = { UPPER: 'Superior', CORE: 'Core',
 
 export interface Exercise { id: number; routineId: number; name: string; category: Category; sets: number; reps: number; weightKg: number | null; notes: string | null; timesDone: number }
 export interface Routine { id: number; name: string; category: Category; exercises: Exercise[] }
-export interface Measurement { id: number; date: string; heightCm: number; weightKg: number; neckCm: number | null; waistCm: number | null; hipCm: number | null; chestCm: number | null; armCm: number | null; thighCm: number | null; bodyFatPct: number | null }
-export interface Profile { name: string; sex: 'MALE' | 'FEMALE' }
+export interface Measurement { id: number; date: string; heightCm: number; weightKg: number; neckCm: number | null; waistCm: number | null; hipCm: number | null; chestCm: number | null; armCm: number | null; thighCm: number | null; bicepsMm: number | null; tricepsMm: number | null; subscapularMm: number | null; suprailiacMm: number | null; bodyFatPct: number | null; bodyFatMethod: 'DURNIN' | 'NAVY' | null }
+export interface Profile { name: string; sex: 'MALE' | 'FEMALE'; birthDate: string | null }
 export interface Parsed { routineName: string; exercises: Omit<Exercise, 'id' | 'routineId' | 'timesDone'>[] }
 
 const TOKEN_KEY = 'gym_token'

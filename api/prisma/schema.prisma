@@ -29,6 +29,7 @@ model User {
   birthDate    DateTime?         // para Durnin-Womersley (depende de la edad)
   routines     Routine[]
   measurements BodyMeasurement[]
+  dayPlans     DayPlan[]
 }
 
 model Routine {
@@ -88,4 +89,15 @@ model BodyMeasurement {
   suprailiacMm  Float? // pliegue suprailíaco
   bodyFatPct    Float? // calculado
   bodyFatMethod String? // "DURNIN" | "NAVY"
+}
+
+// Qué tipo de rutina se entrena en cada fecha (solo se muestra esa).
+model DayPlan {
+  id       Int      @id @default(autoincrement())
+  userId   Int
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day      DateTime @db.Date
+  category Category
+
+  @@unique([userId, day])
 }

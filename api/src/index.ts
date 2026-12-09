@@ -24,6 +24,9 @@ const ownRoutine = (id: number, res: express.Response) => prisma.routine.findFir
 const ownExercise = (id: number, res: express.Response) => prisma.exercise.findFirstOrThrow({ where: { id, routine: { userId: uid(res) } } });
 const ownMeasurement = (id: number, res: express.Response) => prisma.bodyMeasurement.findFirstOrThrow({ where: { id, userId: uid(res) } });
 
+const dayStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const toDay = (d?: string) => new Date((d ?? new Date().toISOString().slice(0, 10)) + "T00:00:00.000Z");
+
 // ---------- Login con Google ----------
 app.post("/api/auth/google", async (req, res) => {
   if (!authConfigured()) return res.status(500).json({ error: "Login no configurado: falta GOOGLE_CLIENT_ID o JWT_SECRET (mínimo 16 caracteres) en el servidor" });
@@ -59,9 +62,21 @@ app.put("/api/profile", async (req, res) => {
   res.json(await prisma.user.update({ where: { id: uid(res) }, data: body }));
 });
 
+// ---------- Plan del día (qué rutina se entrena cada fecha) ----------
+app.get("/api/day-plan", async (req, res) => {
+  const { day } = z.object({ day: dayStr }).parse(req.query);
+  const plan = await prisma.dayPlan.findUnique({ where: { userId_day: { userId: uid(res), day: toDay(day) } } });
+  res.json({ day, category: plan?.category ?? null });
+});
+app.put("/api/day-plan", async (req, res) => {
+  const b = z.object({ day: dayStr, category: DayCat.nullable() }).parse(req.body);
+  const where = { userId_day: { userId: uid(res), day: toDay(b.day) } };
+  if (b.category === null) await prisma.dayPlan.deleteMany({ where: { userId: uid(res), day: toDay(b.day) } });
+  else await prisma.dayPlan.upsert({ where, update: { category: b.category }, create: { userId: uid(res), day: toDay(b.day), category: b.category } });
+  res.json({ day: b.day, category: b.category });
+});
+
 // ---------- Rutinas ----------
-const dayStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const toDay = (d?: string) => new Date((d ?? new Date().toISOString().slice(0, 10)) + "T00:00:00.000Z");
 
 app.get("/api/routines", async (req, res) => {
   const { day } = z.object({ day: dayStr.optional() }).parse(req.query);

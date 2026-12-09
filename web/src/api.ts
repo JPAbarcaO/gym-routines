@@ -38,6 +38,8 @@ export const api = {
   loginGoogle: async (credential: string) => { const r = await req<{ token: string; user: { name: string; email: string } }>('/auth/google', json('POST', { credential })); localStorage.setItem(TOKEN_KEY, r.token); return r },
   profile: () => req<Profile>('/profile'),
   setProfile: (p: Partial<Profile>) => req<Profile>('/profile', json('PUT', p)),
+  dayPlan: (day: string) => req<{ day: string; category: Category | null }>('/day-plan?day=' + day),
+  setDayPlan: (day: string, category: Category | null) => req<{ day: string; category: Category | null }>('/day-plan', json('PUT', { day, category })),
   routines: (day: string) => req<Routine[]>('/routines?day=' + day),
   addRoutine: (b: { name: string; category: Category; exercises?: unknown[] }) => req<Routine>('/routines', json('POST', b)),
   editRoutine: (id: number, b: Partial<Routine>) => req('/routines/' + id, json('PATCH', b)),

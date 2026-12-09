@@ -9,6 +9,15 @@ const today = () => fmt(new Date())
 const shiftDay = (day: string, n: number) => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return fmt(d) }
 const dayLabel = (day: string) => new Date(day + 'T12:00:00').toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })
 
+const ALL_CATS = Object.keys(CATS) as Category[]
+/** Tipos de día de una rutina. El Core no es un día: se agrega dentro de cualquier rutina. */
+const DAY_CATS: Category[] = ['UPPER', 'LOWER', 'FULL_BODY']
+/** Categorías que puede tener un ejercicio según el día: el propio día + Core (full body admite todas). */
+const exerciseCats = (day: Category, extra?: Category): Category[] => {
+  const base: Category[] = day === 'FULL_BODY' ? ALL_CATS : [day, 'CORE']
+  return [...new Set<Category>(extra ? [...base, extra] : base)]
+}
+
 type ExPatch = Partial<Exercise> & { id: number }
 type SetPatch = { setsDone?: number; setsTarget?: number; weightKg?: number | null }
 
@@ -43,10 +52,10 @@ function Btn({ onClick, children, ...rest }: { onClick: () => Promise<unknown> |
   )
 }
 
-function CatSelect({ value, onChange, label = 'Categoría' }: { value: Category; onChange: (c: Category) => void; label?: string }) {
+function CatSelect({ value, onChange, label = 'Categoría', options = ALL_CATS }: { value: Category; onChange: (c: Category) => void; label?: string; options?: Category[] }) {
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as Category)}>
-      {Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+      {options.map((k) => <option key={k} value={k}>{CATS[k]}</option>)}
     </select>
   )
 }
@@ -121,7 +130,7 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
   )
 }
 
-function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string; onUpdate: (e: ExPatch) => void; reload: () => void }) {
+function ExerciseRow({ ex, day, routineCat, onUpdate, reload }: { ex: Exercise; day: string; routineCat: Category; onUpdate: (e: ExPatch) => void; reload: () => void }) {
   const [edit, setEdit] = useState(false)
   const [f, setF] = useState(ex)
   if (!edit)
@@ -139,7 +148,7 @@ function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string;
   return (
     <div className="ex form">
       <input aria-label="Nombre" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nombre" />
-      <CatSelect value={f.category} onChange={(category) => setF({ ...f, category })} />
+      <CatSelect value={f.category} options={exerciseCats(routineCat, ex.category)} onChange={(category) => setF({ ...f, category })} />
       <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
       <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
       <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg ?? ''} onChange={(e) => setF({ ...f, weightKg: num(e.target.value) })} placeholder="kg" />
@@ -153,12 +162,12 @@ function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string;
   )
 }
 
-function AddExercise({ routineId, reload }: { routineId: number; reload: () => void }) {
-  const [f, setF] = useState({ name: '', category: 'FULL_BODY' as Category, sets: 3, reps: 10, weightKg: '' })
+function AddExercise({ routineId, routineCat, reload }: { routineId: number; routineCat: Category; reload: () => void }) {
+  const [f, setF] = useState({ name: '', category: routineCat, sets: 3, reps: 10, weightKg: '' })
   return (
     <form className="ex form" onSubmit={(e) => e.preventDefault()}>
       <input aria-label="Nuevo ejercicio" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nuevo ejercicio" />
-      <CatSelect value={f.category} onChange={(category) => setF({ ...f, category })} />
+      <CatSelect value={f.category} options={exerciseCats(routineCat)} onChange={(category) => setF({ ...f, category })} />
       <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
       <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
       <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} placeholder="kg" />
@@ -170,7 +179,12 @@ function AddExercise({ routineId, reload }: { routineId: number; reload: () => v
   )
 }
 
-function RoutineCard({ r, day, onUpdate, reload }: { r: Routine; day: string; onUpdate: (e: ExPatch) => void; reload: () => void }) {
+function RoutineCard({ r, day, coreLibrary, onUpdate, reload }: { r: Routine; day: string; coreLibrary: Exercise[]; onUpdate: (e: ExPatch) => void; reload: () => void }) {
+  const main = r.exercises.filter((e) => e.category !== 'CORE')
+  const core = r.exercises.filter((e) => e.category === 'CORE')
+  const row = (e: Exercise) => <ExerciseRow key={e.id} ex={e} day={day} routineCat={r.category} onUpdate={onUpdate} reload={reload} />
+  // Core ya guardado en otras rutinas y que esta todavía no tiene (se puede repetir en cualquier día).
+  const addable = coreLibrary.filter((c) => !core.some((x) => x.name.toLowerCase() === c.name.toLowerCase()))
   return (
     <section className="card">
       <header>
@@ -179,15 +193,34 @@ function RoutineCard({ r, day, onUpdate, reload }: { r: Routine; day: string; on
           if (!name) { e.target.value = r.name; return }
           if (name !== r.name && await run(api.editRoutine(r.id, { name }), 'Rutina renombrada') !== undefined) reload()
         }} />
-        <CatSelect label="Categoría de la rutina" value={r.category} onChange={async (category) => { if (await run(api.editRoutine(r.id, { category })) !== undefined) reload() }} />
+        <CatSelect label="Tipo de día" options={DAY_CATS} value={r.category} onChange={async (category) => { if (await run(api.editRoutine(r.id, { category })) !== undefined) reload() }} />
         <Btn className="danger" aria-label="Eliminar rutina" onClick={async () => { if (confirm(`¿Eliminar la rutina "${r.name}" completa?`) && await run(api.delRoutine(r.id), 'Rutina eliminada') !== undefined) reload() }}>🗑</Btn>
       </header>
       <ProgressBar exs={r.exercises} label="Avance de la rutina" />
       {r.exercises.length === 0 && <p className="muted">Sin ejercicios todavía. Agrega el primero abajo.</p>}
-      {r.exercises.map((e) => <ExerciseRow key={e.id} ex={e} day={day} onUpdate={onUpdate} reload={reload} />)}
-      <AddExercise routineId={r.id} reload={reload} />
+      {main.map(row)}
+      {core.length > 0 && <div className="subhead">Core</div>}
+      {core.map(row)}
+      <AddExercise routineId={r.id} routineCat={r.category} reload={reload} />
+      {addable.length > 0 && (
+        <select className="corepick" aria-label="Agregar un ejercicio de core ya usado" value="" onChange={async (e) => {
+          const c = addable.find((x) => String(x.id) === e.target.value)
+          if (!c) return
+          const ok = await run(api.addExercise(r.id, { name: c.name, category: 'CORE', sets: c.sets, reps: c.reps, weightKg: c.weightKg, notes: c.notes }), `Core "${c.name}" agregado`)
+          if (ok) reload()
+        }}>
+          <option value="">+ Agregar core ya usado…</option>
+          {addable.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.sets}×{c.reps})</option>)}
+        </select>
+      )}
     </section>
   )
+}
+
+/** Tipo de día según los ejercicios (el core no cuenta): solo superior → UPPER, solo inferior → LOWER, mezcla → FULL_BODY. */
+function inferDay(cats: Category[]): Category {
+  const set = new Set(cats.filter((c) => c !== 'CORE'))
+  return set.size === 1 && !set.has('FULL_BODY') ? [...set][0] : 'FULL_BODY'
 }
 
 function PhotoImport({ reload }: { reload: () => void }) {
@@ -222,7 +255,7 @@ function PhotoImport({ reload }: { reload: () => void }) {
             </div>
           ))}
           <Btn className="ok" disabled={!parsed.exercises.length} onClick={async () => {
-            const r = await run(api.addRoutine({ name: parsed.routineName || 'Rutina', category: 'FULL_BODY', exercises: parsed.exercises }), 'Rutina guardada')
+            const r = await run(api.addRoutine({ name: parsed.routineName || 'Rutina', category: inferDay(parsed.exercises.map((x) => x.category)), exercises: parsed.exercises }), 'Rutina guardada')
             if (r) { setParsed(null); reload() }
           }}>Guardar rutina</Btn>
         </>
@@ -236,13 +269,17 @@ function Routines() {
   const [day, setDay] = useState(today())
   const [filter, setFilter] = useState<Category | 'ALL'>('ALL')
   const [name, setName] = useState('')
+  const [newCat, setNewCat] = useState<Category>('UPPER')
   const load = useCallback(async () => {
     const r = await run(api.routines(day))
     if (r) setRs(r)
   }, [day])
   useEffect(() => { setRs(null); load() }, [load])
   const patch = (u: ExPatch) => u.progress && u.progress.day !== day ? undefined : setRs((cur) => cur && cur.map((r) => ({ ...r, exercises: r.exercises.map((e) => (e.id === u.id ? { ...e, ...u } : e)) })))
-  const shown = (rs ?? []).filter((r) => filter === 'ALL' || r.category === filter || r.exercises.some((e) => e.category === filter))
+  const shown = (rs ?? []).filter((r) => filter === 'ALL' || r.category === filter)
+  // Core usados en cualquier rutina, sin repetir nombre, para reutilizarlos en otras.
+  const coreLibrary = [...new Map((rs ?? []).flatMap((r) => r.exercises).filter((e) => e.category === 'CORE').map((e) => [e.name.toLowerCase(), e])).values()]
+  const groups = (filter === 'ALL' ? DAY_CATS : [filter]).map((c) => ({ cat: c, items: shown.filter((r) => r.category === c) })).filter((g) => g.items.length)
   return (
     <>
       <div className="daybar">
@@ -252,21 +289,27 @@ function Routines() {
         {day !== today() && <button onClick={() => setDay(today())}>Hoy</button>}
         <span className="muted grow">{day === today() ? 'Hoy · ' : ''}{dayLabel(day)}</span>
       </div>
-      {rs && rs.length > 1 && <section className="card"><ProgressBar exs={rs.flatMap((r) => r.exercises)} label="Avance del día" /></section>}
-      <div className="chips">
-        {(['ALL', ...Object.keys(CATS)] as const).map((c) => <button key={c} className={filter === c ? 'on' : ''} onClick={() => setFilter(c as Category | 'ALL')}>{c === 'ALL' ? 'Todas' : CATS[c as Category]}</button>)}
+      <div className="chips" role="tablist" aria-label="Tipo de día">
+        {(['ALL', ...DAY_CATS] as const).map((c) => <button key={c} role="tab" aria-selected={filter === c} className={filter === c ? 'on' : ''} onClick={() => { setFilter(c); if (c !== 'ALL') setNewCat(c) }}>{c === 'ALL' ? 'Todos' : CATS[c]}</button>)}
       </div>
+      {shown.length > 1 && <section className="card"><ProgressBar exs={shown.flatMap((r) => r.exercises)} label={filter === 'ALL' ? 'Avance del día' : `Avance · ${CATS[filter]}`} /></section>}
       <PhotoImport reload={load} />
       <form className="ex form" onSubmit={(e) => e.preventDefault()}>
         <input aria-label="Nueva rutina" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nueva rutina (ej. Día 1 pecho)" />
+        <CatSelect label="Tipo de día de la nueva rutina" options={DAY_CATS} value={newCat} onChange={setNewCat} />
         <Btn className="ok" type="submit" disabled={!name.trim()} onClick={async () => {
-          const r = await run(api.addRoutine({ name: name.trim(), category: filter === 'ALL' ? 'FULL_BODY' : filter }), 'Rutina creada')
+          const r = await run(api.addRoutine({ name: name.trim(), category: newCat }), 'Rutina creada')
           if (r) { setName(''); load() }
         }}>+ Rutina</Btn>
       </form>
       {rs === null ? <Spinner label="Cargando rutinas…" />
-        : shown.length === 0 ? <p className="muted empty">{rs.length === 0 ? 'Aún no tienes rutinas. Crea una arriba o importa una foto.' : 'No hay rutinas en esta categoría.'}</p>
-        : shown.map((r) => <RoutineCard key={r.id} r={r} day={day} onUpdate={patch} reload={load} />)}
+        : shown.length === 0 ? <p className="muted empty">{rs.length === 0 ? 'Aún no tienes rutinas. Crea una arriba o importa una foto.' : `No hay rutinas de ${CATS[filter as Category]}.`}</p>
+        : groups.map((g) => (
+          <div key={g.cat}>
+            {filter === 'ALL' && <h2 className="daytitle"><span className={'tag ' + g.cat}>{CATS[g.cat]}</span></h2>}
+            {g.items.map((r) => <RoutineCard key={r.id} r={r} day={day} coreLibrary={coreLibrary} onUpdate={patch} reload={load} />)}
+          </div>
+        ))}
     </>
   )
 }

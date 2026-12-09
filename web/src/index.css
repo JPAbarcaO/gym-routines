@@ -60,3 +60,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @media (prefers-reduced-motion: reduce) { .pbar-fill { transition: none; } }
 .kg { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .kg input { width: 72px; text-align: right; }
+
+/* ---- días y core ---- */
+.daytitle { font-size: 1rem; margin: 18px 0 -4px; }
+.subhead { margin-top: 10px; padding-top: 6px; border-top: 2px solid var(--bd); font-size: .8rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #888; }
+.corepick { width: 100%; margin-top: 4px; }

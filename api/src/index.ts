@@ -41,7 +41,8 @@ app.post("/api/auth/google", async (req, res) => {
 
 app.use("/api", requireAuth); // todo lo que sigue exige sesión
 
-const Cat = z.enum(["UPPER", "CORE", "LOWER", "FULL_BODY"]);
+const Cat = z.enum(["UPPER", "CORE", "LOWER", "FULL_BODY"]); // categoría de un ejercicio
+const DayCat = z.enum(["UPPER", "LOWER", "FULL_BODY"]); // tipo de día de una rutina (el core va dentro de cualquiera)
 const ExerciseIn = z.object({
   name: z.string().min(1),
   category: Cat.default("FULL_BODY"),
@@ -97,7 +98,7 @@ app.get("/api/routines", async (req, res) => {
 });
 app.post("/api/routines", async (req, res) => {
   const u = { id: uid(res) };
-  const body = z.object({ name: z.string().min(1), category: Cat.default("FULL_BODY"), exercises: z.array(ExerciseIn).default([]) }).parse(req.body);
+  const body = z.object({ name: z.string().min(1), category: DayCat.default("FULL_BODY"), exercises: z.array(ExerciseIn).default([]) }).parse(req.body);
   res.json(await prisma.routine.create({
     data: { userId: u.id, name: body.name, category: body.category, exercises: { create: body.exercises } },
     include: { exercises: true },
@@ -105,7 +106,7 @@ app.post("/api/routines", async (req, res) => {
 });
 app.patch("/api/routines/:id", async (req, res) => {
   await ownRoutine(+req.params.id, res);
-  const body = z.object({ name: z.string().min(1).optional(), category: Cat.optional() }).parse(req.body);
+  const body = z.object({ name: z.string().min(1).optional(), category: DayCat.optional() }).parse(req.body);
   res.json(await prisma.routine.update({ where: { id: +req.params.id }, data: body }));
 });
 app.delete("/api/routines/:id", async (req, res) => {

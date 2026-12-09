@@ -59,10 +59,14 @@ model ExerciseLog {
   id         Int      @id @default(autoincrement())
   exerciseId Int
   exercise   Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  day        DateTime @default(now()) @db.Date // día en que se realizó
   doneAt     DateTime @default(now())
-  sets       Int
+  sets       Int      // series objetivo ese día (puede subir con el botón +)
+  setsDone   Int      @default(0) // series marcadas como hechas
   reps       Int
   weightKg   Float?
+
+  @@unique([exerciseId, day])
 }
 
 model BodyMeasurement {

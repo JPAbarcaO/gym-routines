@@ -59,13 +59,28 @@ app.put("/api/profile", async (req, res) => {
 });
 
 // ---------- Rutinas ----------
-app.get("/api/routines", async (_req, res) => {
-  const u = { id: uid(res) };
-  res.json(await prisma.routine.findMany({
-    where: { userId: u.id },
+const dayStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const toDay = (d?: string) => new Date((d ?? new Date().toISOString().slice(0, 10)) + "T00:00:00.000Z");
+
+app.get("/api/routines", async (req, res) => {
+  const { day } = z.object({ day: dayStr.optional() }).parse(req.query);
+  const d = day ?? new Date().toISOString().slice(0, 10);
+  const rs = await prisma.routine.findMany({
+    where: { userId: uid(res) },
     include: { exercises: { orderBy: { id: "asc" } } },
     orderBy: { id: "asc" },
-  }));
+  });
+  const logs = await prisma.exerciseLog.findMany({
+    where: { day: toDay(d), exercise: { routine: { userId: uid(res) } } },
+  });
+  const byEx = new Map(logs.map((l) => [l.exerciseId, l]));
+  res.json(rs.map((r) => ({
+    ...r,
+    exercises: r.exercises.map((e) => ({
+      ...e,
+      progress: { day: d, setsDone: byEx.get(e.id)?.setsDone ?? 0, setsTarget: byEx.get(e.id)?.sets ?? e.sets },
+    })),
+  })));
 });
 app.post("/api/routines", async (req, res) => {
   const u = { id: uid(res) };
@@ -102,20 +117,33 @@ app.delete("/api/exercises/:id", async (req, res) => {
   await prisma.exercise.delete({ where: { id: +req.params.id } });
   res.status(204).end();
 });
-// Marcar como realizado: suma 1 a "veces realizadas" y guarda historial
-app.post("/api/exercises/:id/done", async (req, res) => {
+// Avance de un ejercicio en un día: series hechas (checkboxes) y series objetivo (botón +).
+// "Veces realizadas" = cantidad de días en que se completaron todas las series.
+app.put("/api/exercises/:id/progress", async (req, res) => {
   const id = +req.params.id;
   const ex = await ownExercise(id, res);
-  const body = z.object({ sets: z.coerce.number().int().optional(), reps: z.coerce.number().int().optional(), weightKg: z.coerce.number().nullable().optional() }).parse(req.body ?? {});
-  const [, updated] = await prisma.$transaction([
-    prisma.exerciseLog.create({ data: { exerciseId: id, sets: body.sets ?? ex.sets, reps: body.reps ?? ex.reps, weightKg: body.weightKg ?? ex.weightKg } }),
-    prisma.exercise.update({ where: { id }, data: { timesDone: { increment: 1 } } }),
-  ]);
-  res.json(updated);
+  const b = z.object({
+    day: dayStr,
+    setsDone: z.coerce.number().int().min(0).max(50).optional(),
+    setsTarget: z.coerce.number().int().min(1).max(50).optional(),
+  }).parse(req.body);
+  const day = toDay(b.day);
+  const cur = await prisma.exerciseLog.findUnique({ where: { exerciseId_day: { exerciseId: id, day } } });
+  const target = b.setsTarget ?? cur?.sets ?? ex.sets;
+  const done = Math.min(b.setsDone ?? cur?.setsDone ?? 0, target);
+  await prisma.exerciseLog.upsert({
+    where: { exerciseId_day: { exerciseId: id, day } },
+    update: { sets: target, setsDone: done },
+    create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: ex.weightKg },
+  });
+  const [{ count }] = await prisma.$queryRaw<{ count: bigint }[]>`
+    SELECT COUNT(*)::bigint AS count FROM "ExerciseLog" WHERE "exerciseId" = ${id} AND "setsDone" > 0 AND "setsDone" >= "sets"`;
+  const updated = await prisma.exercise.update({ where: { id }, data: { timesDone: Number(count) } });
+  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target } });
 });
 app.get("/api/exercises/:id/logs", async (req, res) => {
   await ownExercise(+req.params.id, res);
-  res.json(await prisma.exerciseLog.findMany({ where: { exerciseId: +req.params.id }, orderBy: { doneAt: "desc" }, take: 50 }));
+  res.json(await prisma.exerciseLog.findMany({ where: { exerciseId: +req.params.id }, orderBy: { day: "desc" }, take: 60 }));
 });
 
 // ---------- OCR: foto manuscrita -> rutina (vista previa; el front confirma y guarda con POST /api/routines) ----------

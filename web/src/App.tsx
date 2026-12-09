@@ -1,18 +1,87 @@
-import { useEffect, useState } from 'react'
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, clearToken, getToken, CATS, type Category, type Exercise, type Measurement, type Parsed, type Profile, type Routine } from './api'
+import { notify, run, SlowServerBanner, Spinner, Toaster } from './toast'
 import './index.css'
 
 const num = (v: string) => (v === '' ? null : Number(v))
+const fmt = (d: Date) => d.toLocaleDateString('en-CA') // YYYY-MM-DD en hora local
+const today = () => fmt(new Date())
+const shiftDay = (day: string, n: number) => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return fmt(d) }
+const dayLabel = (day: string) => new Date(day + 'T12:00:00').toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' })
 
-function CatSelect({ value, onChange }: { value: Category; onChange: (c: Category) => void }) {
+/** Avance = series hechas / series objetivo del día (se actualiza al marcar cada checkbox). */
+const progressOf = (exs: Exercise[]) => {
+  const done = exs.reduce((a, e) => a + Math.min(e.progress?.setsDone ?? 0, e.progress?.setsTarget ?? e.sets), 0)
+  const total = exs.reduce((a, e) => a + (e.progress?.setsTarget ?? e.sets), 0)
+  return { done, total, pct: total ? Math.round((done / total) * 100) : 0 }
+}
+
+function ProgressBar({ exs, label }: { exs: Exercise[]; label: string }) {
+  const { done, total, pct } = progressOf(exs)
+  if (!total) return null
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as Category)}>
+    <div className="pbar" title={`${done} de ${total} series`}>
+      <div className="pbar-head"><span>{label}</span><b>{pct}%</b></div>
+      <div className="pbar-track" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <div className={'pbar-fill' + (pct === 100 ? ' full' : '')} style={{ width: pct + '%' }} />
+      </div>
+      <div className="muted">{done}/{total} series{pct === 100 && ' · ¡rutina completa! 🎉'}</div>
+    </div>
+  )
+}
+
+/** Botón que se deshabilita mientras su acción está en curso (evita doble envío). */
+function Btn({ onClick, children, ...rest }: { onClick: () => Promise<unknown> | void } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'>) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button {...rest} disabled={busy || rest.disabled} aria-busy={busy} onClick={async () => { setBusy(true); try { await onClick() } finally { setBusy(false) } }}>
+      {busy ? <span className="spin" aria-hidden /> : children}
+    </button>
+  )
+}
+
+function CatSelect({ value, onChange, label = 'Categoría' }: { value: Category; onChange: (c: Category) => void; label?: string }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as Category)}>
       {Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
     </select>
   )
 }
 
-function ExerciseRow({ ex, reload }: { ex: Exercise; reload: () => void }) {
+/** Un checkbox por serie del día + botón "+" para sumar una serie extra. */
+function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: Exercise) => void }) {
+  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets }
+  const [pending, setPending] = useState(false)
+  const update = async (patch: { setsDone?: number; setsTarget?: number }) => {
+    if (pending) return
+    setPending(true)
+    const prev = ex
+    const target = patch.setsTarget ?? p.setsTarget
+    onUpdate({ ...ex, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target } }) // optimista
+    const r = await run(api.progress(ex.id, { day, ...patch }))
+    if (!r) onUpdate(prev) // revierte si falló
+    else {
+      onUpdate({ ...ex, ...r })
+      if (r.progress && r.progress.setsDone >= r.progress.setsTarget && p.setsDone < p.setsTarget) notify('ok', `¡${ex.name} completado! 💪`)
+    }
+    setPending(false)
+  }
+  const complete = p.setsDone >= p.setsTarget
+  return (
+    <div className={'sets' + (complete ? ' complete' : '')}>
+      {Array.from({ length: p.setsTarget }, (_, i) => (
+        <label key={i} className="setbox" title={`Serie ${i + 1}`}>
+          <input type="checkbox" checked={i < p.setsDone} disabled={pending} aria-label={`Serie ${i + 1} de ${p.setsTarget}`}
+            onChange={(e) => update({ setsDone: e.target.checked ? i + 1 : i })} />
+        </label>
+      ))}
+      <button className="plus" disabled={pending || p.setsTarget >= 50} aria-label="Agregar una serie" title="Agregar una serie" onClick={() => update({ setsTarget: p.setsTarget + 1 })}>+</button>
+      <span className="muted">{p.setsDone}/{p.setsTarget} series{complete && ' ✓'}</span>
+    </div>
+  )
+}
+
+function ExerciseRow({ ex, day, onUpdate, reload }: { ex: Exercise; day: string; onUpdate: (e: Exercise) => void; reload: () => void }) {
   const [edit, setEdit] = useState(false)
   const [f, setF] = useState(ex)
   if (!edit)
@@ -21,21 +90,24 @@ function ExerciseRow({ ex, reload }: { ex: Exercise; reload: () => void }) {
         <div className="grow">
           <b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
           <div className="muted">{ex.sets}×{ex.reps}{ex.weightKg != null && ` · ${ex.weightKg} kg`} · realizado {ex.timesDone} {ex.timesDone === 1 ? 'vez' : 'veces'}{ex.notes && ` · ${ex.notes}`}</div>
+          <SetChecks ex={ex} day={day} onUpdate={onUpdate} />
         </div>
-        <button className="ok" onClick={async () => { await api.done(ex.id); reload() }}>✓ Hecho</button>
-        <button onClick={() => setEdit(true)}>✎</button>
-        <button className="danger" onClick={async () => { if (confirm('¿Eliminar ejercicio?')) { await api.delExercise(ex.id); reload() } }}>🗑</button>
+        <button aria-label="Editar ejercicio" onClick={() => { setF(ex); setEdit(true) }}>✎</button>
+        <Btn className="danger" aria-label="Eliminar ejercicio" onClick={async () => { if (confirm(`¿Eliminar "${ex.name}"?`) && await run(api.delExercise(ex.id), 'Ejercicio eliminado') !== undefined) reload() }}>🗑</Btn>
       </div>
     )
   return (
     <div className="ex form">
-      <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nombre" />
+      <input aria-label="Nombre" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nombre" />
       <CatSelect value={f.category} onChange={(category) => setF({ ...f, category })} />
-      <input type="number" value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
-      <input type="number" value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
-      <input type="number" value={f.weightKg ?? ''} onChange={(e) => setF({ ...f, weightKg: num(e.target.value) })} placeholder="kg" />
-      <input value={f.notes ?? ''} onChange={(e) => setF({ ...f, notes: e.target.value || null })} placeholder="Notas" />
-      <button className="ok" onClick={async () => { await api.editExercise(ex.id, { name: f.name, category: f.category, sets: f.sets, reps: f.reps, weightKg: f.weightKg, notes: f.notes, timesDone: f.timesDone }); setEdit(false); reload() }}>Guardar</button>
+      <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
+      <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
+      <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg ?? ''} onChange={(e) => setF({ ...f, weightKg: num(e.target.value) })} placeholder="kg" />
+      <input aria-label="Notas" value={f.notes ?? ''} onChange={(e) => setF({ ...f, notes: e.target.value || null })} placeholder="Notas" />
+      <Btn className="ok" disabled={!f.name.trim() || f.sets < 1 || f.reps < 1} onClick={async () => {
+        const r = await run(api.editExercise(ex.id, { name: f.name, category: f.category, sets: f.sets, reps: f.reps, weightKg: f.weightKg, notes: f.notes }), 'Ejercicio guardado')
+        if (r) { setEdit(false); reload() }
+      }}>Guardar</Btn>
       <button onClick={() => setEdit(false)}>Cancelar</button>
     </div>
   )
@@ -44,26 +116,35 @@ function ExerciseRow({ ex, reload }: { ex: Exercise; reload: () => void }) {
 function AddExercise({ routineId, reload }: { routineId: number; reload: () => void }) {
   const [f, setF] = useState({ name: '', category: 'FULL_BODY' as Category, sets: 3, reps: 10, weightKg: '' })
   return (
-    <div className="ex form">
-      <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nuevo ejercicio" />
+    <form className="ex form" onSubmit={(e) => e.preventDefault()}>
+      <input aria-label="Nuevo ejercicio" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nuevo ejercicio" />
       <CatSelect value={f.category} onChange={(category) => setF({ ...f, category })} />
-      <input type="number" value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
-      <input type="number" value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
-      <input type="number" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} placeholder="kg" />
-      <button className="ok" disabled={!f.name.trim()} onClick={async () => { await api.addExercise(routineId, { ...f, weightKg: num(f.weightKg) }); setF({ ...f, name: '' }); reload() }}>+ Agregar</button>
-    </div>
+      <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
+      <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
+      <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} placeholder="kg" />
+      <Btn className="ok" type="submit" disabled={!f.name.trim() || f.sets < 1 || f.reps < 1} onClick={async () => {
+        const r = await run(api.addExercise(routineId, { ...f, weightKg: num(f.weightKg) }), 'Ejercicio agregado')
+        if (r) { setF({ ...f, name: '' }); reload() }
+      }}>+ Agregar</Btn>
+    </form>
   )
 }
 
-function RoutineCard({ r, reload }: { r: Routine; reload: () => void }) {
+function RoutineCard({ r, day, onUpdate, reload }: { r: Routine; day: string; onUpdate: (e: Exercise) => void; reload: () => void }) {
   return (
     <section className="card">
       <header>
-        <input className="title" defaultValue={r.name} onBlur={async (e) => { if (e.target.value !== r.name) { await api.editRoutine(r.id, { name: e.target.value }); reload() } }} />
-        <CatSelect value={r.category} onChange={async (category) => { await api.editRoutine(r.id, { category }); reload() }} />
-        <button className="danger" onClick={async () => { if (confirm('¿Eliminar rutina completa?')) { await api.delRoutine(r.id); reload() } }}>🗑</button>
+        <input aria-label="Nombre de la rutina" className="title" defaultValue={r.name} onBlur={async (e) => {
+          const name = e.target.value.trim()
+          if (!name) { e.target.value = r.name; return }
+          if (name !== r.name && await run(api.editRoutine(r.id, { name }), 'Rutina renombrada') !== undefined) reload()
+        }} />
+        <CatSelect label="Categoría de la rutina" value={r.category} onChange={async (category) => { if (await run(api.editRoutine(r.id, { category })) !== undefined) reload() }} />
+        <Btn className="danger" aria-label="Eliminar rutina" onClick={async () => { if (confirm(`¿Eliminar la rutina "${r.name}" completa?`) && await run(api.delRoutine(r.id), 'Rutina eliminada') !== undefined) reload() }}>🗑</Btn>
       </header>
-      {r.exercises.map((e) => <ExerciseRow key={e.id + '-' + e.timesDone} ex={e} reload={reload} />)}
+      <ProgressBar exs={r.exercises} label="Avance de la rutina" />
+      {r.exercises.length === 0 && <p className="muted">Sin ejercicios todavía. Agrega el primero abajo.</p>}
+      {r.exercises.map((e) => <ExerciseRow key={e.id} ex={e} day={day} onUpdate={onUpdate} reload={reload} />)}
       <AddExercise routineId={r.id} reload={reload} />
     </section>
   )
@@ -71,34 +152,39 @@ function RoutineCard({ r, reload }: { r: Routine; reload: () => void }) {
 
 function PhotoImport({ reload }: { reload: () => void }) {
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
   const [parsed, setParsed] = useState<Parsed | null>(null)
   const upd = (i: number, patch: object) => setParsed((p) => p && { ...p, exercises: p.exercises.map((e, j) => (j === i ? { ...e, ...patch } : e)) })
   return (
     <section className="card">
       <header><b>📷 Importar rutina desde foto manuscrita</b></header>
-      <input type="file" accept="image/*" capture="environment" disabled={busy} onChange={async (e) => {
-        const file = e.target.files?.[0]; if (!file) return
-        setBusy(true); setErr(''); setParsed(null)
-        try { setParsed(await api.fromImage(file)) } catch (x) { setErr((x as Error).message) } finally { setBusy(false); e.target.value = '' }
+      <input type="file" accept="image/*" aria-label="Foto de la rutina" disabled={busy} onChange={async (e) => {
+        const file = e.target.files?.[0]; e.target.value = ''
+        if (!file) return
+        if (file.size > 10 * 1024 * 1024) { notify('err', 'La imagen supera 10 MB'); return }
+        setBusy(true); setParsed(null)
+        const r = await run(api.fromImage(file))
+        setBusy(false)
+        if (r) { setParsed(r); notify('ok', `Se leyeron ${r.exercises.length} ejercicios. Revísalos antes de guardar`) }
       }} />
-      {busy && <p className="muted">Leyendo imagen con IA…</p>}
-      {err && <p className="error">{err}</p>}
+      {busy && <Spinner label="Leyendo la imagen con IA…" />}
       {parsed && (
         <>
           <p className="muted">Revisa y corrige antes de guardar:</p>
-          <input className="title" value={parsed.routineName} onChange={(e) => setParsed({ ...parsed, routineName: e.target.value })} />
+          <input aria-label="Nombre de la rutina" className="title" value={parsed.routineName} onChange={(e) => setParsed({ ...parsed, routineName: e.target.value })} />
           {parsed.exercises.map((x, i) => (
             <div className="ex form" key={i}>
-              <input value={x.name} onChange={(e) => upd(i, { name: e.target.value })} />
+              <input aria-label="Nombre" value={x.name} onChange={(e) => upd(i, { name: e.target.value })} />
               <CatSelect value={x.category} onChange={(category) => upd(i, { category })} />
-              <input type="number" value={x.sets} onChange={(e) => upd(i, { sets: +e.target.value })} />
-              <input type="number" value={x.reps} onChange={(e) => upd(i, { reps: +e.target.value })} />
-              <input type="number" value={x.weightKg ?? ''} onChange={(e) => upd(i, { weightKg: num(e.target.value) })} placeholder="kg" />
-              <button className="danger" onClick={() => setParsed({ ...parsed, exercises: parsed.exercises.filter((_, j) => j !== i) })}>🗑</button>
+              <input aria-label="Series" type="number" min={1} value={x.sets} onChange={(e) => upd(i, { sets: +e.target.value })} />
+              <input aria-label="Repeticiones" type="number" min={1} value={x.reps} onChange={(e) => upd(i, { reps: +e.target.value })} />
+              <input aria-label="Peso en kg" type="number" value={x.weightKg ?? ''} onChange={(e) => upd(i, { weightKg: num(e.target.value) })} placeholder="kg" />
+              <button aria-label="Quitar ejercicio" className="danger" onClick={() => setParsed({ ...parsed, exercises: parsed.exercises.filter((_, j) => j !== i) })}>🗑</button>
             </div>
           ))}
-          <button className="ok" onClick={async () => { await api.addRoutine({ name: parsed.routineName || 'Rutina', category: 'FULL_BODY', exercises: parsed.exercises }); setParsed(null); reload() }}>Guardar rutina</button>
+          <Btn className="ok" disabled={!parsed.exercises.length} onClick={async () => {
+            const r = await run(api.addRoutine({ name: parsed.routineName || 'Rutina', category: 'FULL_BODY', exercises: parsed.exercises }), 'Rutina guardada')
+            if (r) { setParsed(null); reload() }
+          }}>Guardar rutina</Btn>
         </>
       )}
     </section>
@@ -106,23 +192,41 @@ function PhotoImport({ reload }: { reload: () => void }) {
 }
 
 function Routines() {
-  const [rs, setRs] = useState<Routine[]>([])
+  const [rs, setRs] = useState<Routine[] | null>(null)
+  const [day, setDay] = useState(today())
   const [filter, setFilter] = useState<Category | 'ALL'>('ALL')
   const [name, setName] = useState('')
-  const load = () => api.routines().then(setRs)
-  useEffect(() => { load() }, [])
-  const shown = rs.filter((r) => filter === 'ALL' || r.category === filter || r.exercises.some((e) => e.category === filter))
+  const load = useCallback(async () => {
+    const r = await run(api.routines(day))
+    if (r) setRs(r)
+  }, [day])
+  useEffect(() => { setRs(null); load() }, [load])
+  const patch = (u: Exercise) => setRs((cur) => cur && cur.map((r) => ({ ...r, exercises: r.exercises.map((e) => (e.id === u.id ? { ...e, ...u } : e)) })))
+  const shown = (rs ?? []).filter((r) => filter === 'ALL' || r.category === filter || r.exercises.some((e) => e.category === filter))
   return (
     <>
+      <div className="daybar">
+        <button aria-label="Día anterior" onClick={() => setDay(shiftDay(day, -1))}>‹</button>
+        <input type="date" aria-label="Día de la rutina" value={day} max={today()} onChange={(e) => e.target.value && setDay(e.target.value)} />
+        <button aria-label="Día siguiente" disabled={day >= today()} onClick={() => setDay(shiftDay(day, 1))}>›</button>
+        {day !== today() && <button onClick={() => setDay(today())}>Hoy</button>}
+        <span className="muted grow">{day === today() ? 'Hoy · ' : ''}{dayLabel(day)}</span>
+      </div>
+      {rs && rs.length > 1 && <section className="card"><ProgressBar exs={rs.flatMap((r) => r.exercises)} label="Avance del día" /></section>}
       <div className="chips">
         {(['ALL', ...Object.keys(CATS)] as const).map((c) => <button key={c} className={filter === c ? 'on' : ''} onClick={() => setFilter(c as Category | 'ALL')}>{c === 'ALL' ? 'Todas' : CATS[c as Category]}</button>)}
       </div>
       <PhotoImport reload={load} />
-      <div className="ex form">
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nueva rutina (ej. Día 1 pecho)" />
-        <button className="ok" disabled={!name.trim()} onClick={async () => { await api.addRoutine({ name, category: filter === 'ALL' ? 'FULL_BODY' : filter }); setName(''); load() }}>+ Rutina</button>
-      </div>
-      {shown.map((r) => <RoutineCard key={r.id} r={r} reload={load} />)}
+      <form className="ex form" onSubmit={(e) => e.preventDefault()}>
+        <input aria-label="Nueva rutina" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nueva rutina (ej. Día 1 pecho)" />
+        <Btn className="ok" type="submit" disabled={!name.trim()} onClick={async () => {
+          const r = await run(api.addRoutine({ name: name.trim(), category: filter === 'ALL' ? 'FULL_BODY' : filter }), 'Rutina creada')
+          if (r) { setName(''); load() }
+        }}>+ Rutina</Btn>
+      </form>
+      {rs === null ? <Spinner label="Cargando rutinas…" />
+        : shown.length === 0 ? <p className="muted empty">{rs.length === 0 ? 'Aún no tienes rutinas. Crea una arriba o importa una foto.' : 'No hay rutinas en esta categoría.'}</p>
+        : shown.map((r) => <RoutineCard key={r.id} r={r} day={day} onUpdate={patch} reload={load} />)}
     </>
   )
 }
@@ -138,38 +242,44 @@ const OPTIONAL = [
 const METHOD = { DURNIN: 'Durnin-Womersley', NAVY: 'Navy' }
 
 function Body() {
-  const [list, setList] = useState<Measurement[]>([])
+  const [list, setList] = useState<Measurement[] | null>(null)
   const [profile, setProfile] = useState<Profile>()
-  const blank = { date: new Date().toISOString().slice(0, 10), heightCm: '', weightKg: '', neckCm: '', waistCm: '', hipCm: '', chestCm: '', armCm: '', thighCm: '', bicepsMm: '', tricepsMm: '', subscapularMm: '', suprailiacMm: '' }
+  const blank = { date: today(), heightCm: '', weightKg: '', neckCm: '', waistCm: '', hipCm: '', chestCm: '', armCm: '', thighCm: '', bicepsMm: '', tricepsMm: '', subscapularMm: '', suprailiacMm: '' }
   const [f, setF] = useState<Record<string, string>>(blank)
   const [editId, setEditId] = useState<number>()
-  const [err, setErr] = useState('')
-  const load = () => api.measurements().then(setList)
-  useEffect(() => { load(); api.profile().then(setProfile) }, [])
+  const load = useCallback(async () => { const r = await run(api.measurements()); if (r) setList(r) }, [])
+  useEffect(() => { load(); run(api.profile()).then(setProfile) }, [load])
   const save = async () => {
-    setErr('')
-    try {
-      const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, k === 'date' ? v : num(v)]))
-      await api.saveMeasurement(body, editId); setF(blank); setEditId(undefined); load()
-    } catch (x) { setErr((x as Error).message) }
+    if (!f.heightCm || !f.weightKg) { notify('err', 'Altura y peso son obligatorios'); return }
+    const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, k === 'date' ? v : num(v)]))
+    const r = await run(api.saveMeasurement(body, editId), editId ? 'Medición actualizada' : 'Medición guardada')
+    if (!r) return
+    if (r.bodyFatPct == null) notify('err', 'No se pudo calcular el % de grasa: faltan los 4 pliegues o tu fecha de nacimiento')
+    else notify('ok', `% de grasa: ${r.bodyFatPct}% (${METHOD[r.bodyFatMethod!]})`)
+    setF(blank); setEditId(undefined); load()
   }
-  const last = list[list.length - 1]
+  const saveProfile = async (p: Partial<Profile>) => { const r = await run(api.setProfile(p), 'Perfil actualizado'); if (r) setProfile(r) }
+  const last = list?.[list.length - 1]
   return (
     <>
       <section className="card">
         <header><b>Perfil (para calcular % de grasa)</b></header>
-        <div className="grid">
-          <label>Sexo
-            <select value={profile?.sex ?? 'MALE'} onChange={async (e) => setProfile(await api.setProfile({ sex: e.target.value as Profile['sex'] }))}>
-              <option value="MALE">Hombre</option><option value="FEMALE">Mujer</option>
-            </select>
-          </label>
-          <label>Fecha de nacimiento
-            <input type="date" value={profile?.birthDate?.slice(0, 10) ?? ''} onChange={async (e) => setProfile(await api.setProfile({ birthDate: e.target.value || null }))} />
-          </label>
-        </div>
-        <p className="muted">% grasa por los 4 pliegues (Durnin-Womersley) → necesita fecha de nacimiento. Si no hay pliegues, usa circunferencias (Navy US).</p>
-        {profile && !profile.birthDate && <p className="error">Falta tu fecha de nacimiento: sin ella no se calcula con pliegues.</p>}
+        {!profile ? <Spinner label="Cargando perfil…" /> : (
+          <>
+            <div className="grid">
+              <label>Sexo
+                <select value={profile.sex} onChange={(e) => saveProfile({ sex: e.target.value as Profile['sex'] })}>
+                  <option value="MALE">Hombre</option><option value="FEMALE">Mujer</option>
+                </select>
+              </label>
+              <label>Fecha de nacimiento
+                <input type="date" max={today()} value={profile.birthDate?.slice(0, 10) ?? ''} onChange={(e) => saveProfile({ birthDate: e.target.value || null })} />
+              </label>
+            </div>
+            <p className="muted">% grasa por los 4 pliegues (Durnin-Womersley) → necesita fecha de nacimiento. Si no hay pliegues, usa circunferencias (Navy US).</p>
+            {!profile.birthDate && <p className="error">Falta tu fecha de nacimiento: sin ella no se calcula con pliegues.</p>}
+          </>
+        )}
       </section>
       {last && (
         <div className="stats">
@@ -181,29 +291,28 @@ function Body() {
       <section className="card">
         <header><b>{editId ? 'Editar medición' : 'Nueva medición'}</b></header>
         <div className="grid">
-          <label>Fecha<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
-          {MAIN.map(([k, l]) => <label key={k}>{l}<input type="number" step="0.1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+          <label>Fecha<input type="date" max={today()} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+          {MAIN.map(([k, l]) => <label key={k}>{l}<input type="number" min={0} step="0.1" inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
         </div>
         <details style={{ marginBottom: 8 }}>
           <summary className="muted">Circunferencias (opcional)</summary>
           <div className="grid" style={{ marginTop: 8 }}>
-            {OPTIONAL.map(([k, l]) => <label key={k}>{l} (cm)<input type="number" step="0.1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+            {OPTIONAL.map(([k, l]) => <label key={k}>{l} (cm)<input type="number" min={0} step="0.1" inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
           </div>
         </details>
-        {err && <p className="error">{err}</p>}
-        <button className="ok" onClick={save}>{editId ? 'Actualizar' : 'Guardar'}</button>
+        <Btn className="ok" onClick={save}>{editId ? 'Actualizar' : 'Guardar'}</Btn>
         {editId && <button onClick={() => { setEditId(undefined); setF(blank) }}>Cancelar</button>}
       </section>
       <section className="card">
         <header><b>Historial</b></header>
-        {[...list].reverse().map((m) => (
+        {list === null ? <Spinner label="Cargando historial…" /> : list.length === 0 ? <p className="muted empty">Aún no hay mediciones.</p> : [...list].reverse().map((m) => (
           <div className="ex" key={m.id}>
             <div className="grow">
               <b>{new Date(m.date).toLocaleDateString()}</b> · {m.weightKg} kg · {m.heightCm} cm · <b>{m.bodyFatPct != null ? m.bodyFatPct + '% grasa' : 'sin % grasa'}</b>
               <div className="muted">{[['Bícep', m.bicepsMm], ['Trícep', m.tricepsMm], ['Subescap.', m.subscapularMm], ['Suprail.', m.suprailiacMm], ['Cuello', m.neckCm], ['Cintura', m.waistCm], ['Cadera', m.hipCm], ['Pecho', m.chestCm], ['Brazo', m.armCm], ['Muslo', m.thighCm]].filter(([, v]) => v != null).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>
             </div>
-            <button onClick={() => { setEditId(m.id); setF({ ...blank, ...Object.fromEntries(Object.entries(m).filter(([k]) => k in blank).map(([k, v]) => [k, v == null ? '' : k === 'date' ? String(v).slice(0, 10) : String(v)])) }); scrollTo(0, 0) }}>✎</button>
-            <button className="danger" onClick={async () => { if (confirm('¿Eliminar medición?')) { await api.delMeasurement(m.id); load() } }}>🗑</button>
+            <button aria-label="Editar medición" onClick={() => { setEditId(m.id); setF({ ...blank, ...Object.fromEntries(Object.entries(m).filter(([k]) => k in blank).map(([k, v]) => [k, v == null ? '' : k === 'date' ? String(v).slice(0, 10) : String(v)])) }); scrollTo(0, 0) }}>✎</button>
+            <Btn className="danger" aria-label="Eliminar medición" onClick={async () => { if (confirm('¿Eliminar medición?') && await run(api.delMeasurement(m.id), 'Medición eliminada') !== undefined) load() }}>🗑</Btn>
           </div>
         ))}
       </section>
@@ -215,6 +324,7 @@ declare global { interface Window { google?: any } }
 
 function Login({ onLogin }: { onLogin: () => void }) {
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
     if (!clientId) { setErr('Falta VITE_GOOGLE_CLIENT_ID'); return }
@@ -224,7 +334,10 @@ function Login({ onLogin }: { onLogin: () => void }) {
       clearInterval(t)
       window.google.accounts.id.initialize({
         client_id: clientId,
-        callback: async (r: { credential: string }) => { try { await api.loginGoogle(r.credential); onLogin() } catch (e) { setErr((e as Error).message) } },
+        callback: async (r: { credential: string }) => {
+          setBusy(true); setErr('')
+          try { await api.loginGoogle(r.credential); onLogin() } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+        },
       })
       window.google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'es' })
     }, 100)
@@ -235,25 +348,45 @@ function Login({ onLogin }: { onLogin: () => void }) {
       <h1>🏋️ Mis rutinas</h1>
       <p className="muted">Inicia sesión para continuar</p>
       <div id="gbtn" style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }} />
-      {err && <p className="error">{err}</p>}
+      {busy && <Spinner label="Iniciando sesión…" />}
+      {err && <p className="error" role="alert">{err}</p>}
     </main>
   )
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed
+      ? <main><p className="error" role="alert">Ocurrió un error inesperado.</p><button onClick={() => location.reload()}>Recargar</button></main>
+      : this.props.children
+  }
 }
 
 export default function App() {
   const [tab, setTab] = useState<'routines' | 'body'>('routines')
   const [logged, setLogged] = useState(!!getToken())
-  useEffect(() => { const f = () => setLogged(false); window.addEventListener('gym-logout', f); return () => window.removeEventListener('gym-logout', f) }, [])
-  if (!logged) return <Login onLogin={() => setLogged(true)} />
+  useEffect(() => {
+    const f = () => { setLogged(false); notify('err', 'Tu sesión expiró, inicia sesión otra vez') }
+    window.addEventListener('gym-logout', f)
+    return () => window.removeEventListener('gym-logout', f)
+  }, [])
   return (
-    <main>
-      <h1>🏋️ Mis rutinas</h1>
-      <nav>
-        <button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button>
-        <button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button>
-        <button style={{ marginLeft: 'auto' }} onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
-      </nav>
-      {tab === 'routines' ? <Routines /> : <Body />}
-    </main>
+    <ErrorBoundary>
+      <Toaster />
+      <SlowServerBanner />
+      {!logged ? <Login onLogin={() => setLogged(true)} /> : (
+        <main>
+          <h1>🏋️ Mis rutinas</h1>
+          <nav>
+            <button className={tab === 'routines' ? 'on' : ''} onClick={() => setTab('routines')}>Rutinas</button>
+            <button className={tab === 'body' ? 'on' : ''} onClick={() => setTab('body')}>Cuerpo</button>
+            <button style={{ marginLeft: 'auto' }} onClick={() => { clearToken(); window.google?.accounts.id.disableAutoSelect(); setLogged(false) }}>Salir</button>
+          </nav>
+          {tab === 'routines' ? <Routines /> : <Body />}
+        </main>
+      )}
+    </ErrorBoundary>
   )
 }

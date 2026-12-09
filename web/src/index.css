@@ -26,3 +26,35 @@ button:disabled { opacity: .5; }
 .stats div { border: 1px solid var(--bd); border-radius: 12px; padding: 10px; text-align: center; }
 .stats span { display: block; font-size: .75rem; color: #888; }
 .stats b { font-size: 1.2rem; }
+
+/* ---- series con checkbox ---- */
+.sets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.setbox { display: inline-flex; padding: 6px; margin: -6px 0; cursor: pointer; }
+.setbox input { width: 24px; height: 24px; accent-color: #16a34a; cursor: pointer; padding: 0; }
+.sets.complete .muted { color: #16a34a; font-weight: 600; }
+.plus { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 1.2rem; line-height: 1; }
+.progressline { margin: 2px 0 6px; }
+.daybar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.daybar .muted { text-transform: capitalize; }
+.empty { text-align: center; padding: 16px 0; }
+
+/* ---- avisos, carga ---- */
+.toasts { position: fixed; z-index: 50; top: 10px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; width: min(92vw, 420px); }
+.toast { padding: 10px 14px; border-radius: 10px; color: #fff; box-shadow: 0 4px 14px #0006; cursor: pointer; font-size: .92rem; animation: pop .15s ease-out; }
+.toast.ok { background: #15803d; }
+.toast.err { background: #b91c1c; }
+.banner { background: #a16207; color: #fff; text-align: center; padding: 8px; font-size: .9rem; }
+.loading { color: #888; display: flex; gap: 8px; align-items: center; justify-content: center; padding: 16px 0; }
+.spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #8886; border-top-color: currentColor; border-radius: 50%; animation: rot .7s linear infinite; vertical-align: -2px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ac); outline-offset: 1px; }
+@keyframes rot { to { transform: rotate(360deg); } }
+@keyframes pop { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .spin, .toast { animation: none; } }
+
+/* ---- barra de avance ---- */
+.pbar { margin: 6px 0 10px; }
+.pbar-head { display: flex; justify-content: space-between; font-size: .85rem; margin-bottom: 4px; }
+.pbar-track { height: 10px; border-radius: 99px; background: #8883; overflow: hidden; }
+.pbar-fill { height: 100%; border-radius: 99px; background: var(--ac); transition: width .35s ease; }
+.pbar-fill.full { background: #16a34a; }
+@media (prefers-reduced-motion: reduce) { .pbar-fill { transition: none; } }

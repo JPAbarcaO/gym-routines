@@ -5,7 +5,7 @@ import multer from "multer";
 import { z } from "zod";
 import { PrismaClient } from "@prisma/client";
 import { ageAt, durninBodyFat, navyBodyFat } from "./bodyfat.js";
-import { checkGeminiModel, parseRoutineImage } from "./ocr.js";
+import { checkGeminiModel, configuredModels, listUsableModels, parseRoutineImage } from "./ocr.js";
 import { authConfigured, requireAuth, signToken, verifyGoogle } from "./auth.js";
 
 const prisma = new PrismaClient();
@@ -219,8 +219,13 @@ async function checkDb() {
     console.error(`  Causa probable: ${why}`);
   }
   console.log(authConfigured() ? "\x1b[32m✔ Login Google configurado\x1b[0m" : "\x1b[31m✘ Login Google NO configurado: falta GOOGLE_CLIENT_ID o JWT_SECRET (mín. 16 caracteres)\x1b[0m");
-  const g = await checkGeminiModel();
-  console.log(g.ok ? `\x1b[32m✔ IA lectura de fotos: ${g.model} — ${g.detail}\x1b[0m` : `\x1b[31m✘ IA lectura de fotos: ${g.model} — ${g.detail}\x1b[0m`);
+  for (const [i, model] of configuredModels().entries()) {
+    const g = await checkGeminiModel(model);
+    const tag = i === 0 ? "principal" : `respaldo ${i}`;
+    console.log(`\x1b[${g.ok ? 32 : 31}m${g.ok ? "✔" : "✘"} IA fotos (${tag}): ${g.model} — ${g.detail}\x1b[0m`);
+  }
+  const usable = await listUsableModels();
+  if (usable.length) console.log(`\x1b[36mℹ Modelos Gemini disponibles con tu clave: ${usable.join(", ")}\x1b[0m`);
 }
 
 app.listen(port, "0.0.0.0", () => {

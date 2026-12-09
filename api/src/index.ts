@@ -10,7 +10,10 @@ import { parseRoutineImage } from "./ocr.js";
 const prisma = new PrismaClient();
 const app = express();
 app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") ?? true }));
-app.get("/health", (_req, res) => res.json({ ok: true }));
+app.get("/health", async (_req, res) => {
+  try { await prisma.$queryRaw`SELECT 1`; res.json({ ok: true, db: "up" }); }
+  catch { res.status(503).json({ ok: false, db: "down" }); }
+});
 app.use(express.json());
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -136,4 +139,31 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 });
 
 const port = Number(process.env.PORT ?? 3000);
-app.listen(port, "0.0.0.0", () => console.log(`API en http://0.0.0.0:${port}`));
+
+// Nunca imprime usuario/clave: solo host y nombre de la BD.
+function dbTarget() {
+  try {
+    const u = new URL(process.env.DATABASE_URL ?? "");
+    return `${u.hostname}:${u.port || 5432}${u.pathname}`;
+  } catch {
+    return "DATABASE_URL inválida o no definida";
+  }
+}
+
+async function checkDb() {
+  const t0 = Date.now();
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    console.log(`\x1b[32m✔ Base de datos conectada\x1b[0m  ${dbTarget()}  (${Date.now() - t0} ms)`);
+  } catch (e: any) {
+    const code = e?.code ? ` [${e.code}]` : "";
+    console.error(`\x1b[31m✘ Sin conexión a la base de datos\x1b[0m${code}  ${dbTarget()}`);
+    console.error("  Revisa DATABASE_URL, la clave, que la BD esté activa y el puerto/pooler.");
+  }
+  console.log(process.env.GEMINI_API_KEY ? "\x1b[32m✔ GEMINI_API_KEY configurada\x1b[0m" : "\x1b[33m⚠ Falta GEMINI_API_KEY (la lectura de fotos no funcionará)\x1b[0m");
+}
+
+app.listen(port, "0.0.0.0", () => {
+  console.log(`\x1b[36m▶ API escuchando en el puerto ${port}\x1b[0m`);
+  void checkDb();
+});

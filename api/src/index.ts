@@ -46,14 +46,18 @@ app.use("/api", requireAuth); // todo lo que sigue exige sesión
 
 const Cat = z.enum(["UPPER", "CORE", "LOWER", "FULL_BODY"]); // categoría de un ejercicio
 const DayCat = z.enum(["UPPER", "LOWER", "FULL_BODY"]); // tipo de día de una rutina (el core va dentro de cualquiera)
-const ExerciseIn = z.object({
+const ExerciseBase = z.object({
   name: z.string().min(1),
   category: Cat.default("FULL_BODY"),
   sets: z.coerce.number().int().min(1).default(3),
   reps: z.coerce.number().int().min(1).default(10),
-  weightKg: z.coerce.number().nullable().optional(),
+  weightKg: z.coerce.number().min(0).max(1000).nullable().optional(),
+  metric: z.enum(["WEIGHT", "TIME"]).default("WEIGHT"),
+  durationSec: z.coerce.number().int().min(1).max(86400).nullable().optional(),
   notes: z.string().nullable().optional(),
 });
+// Un ejercicio por tiempo necesita su duración por serie (vale al crear sola o dentro de una rutina).
+const ExerciseIn = ExerciseBase.refine((e) => e.metric !== "TIME" || !!e.durationSec, { message: "Falta la duración", path: ["durationSec"] });
 
 // ---------- Perfil ----------
 app.get("/api/profile", async (_req, res) => res.json(await me(res)));
@@ -98,6 +102,12 @@ app.get("/api/routines", async (req, res) => {
     select: { exerciseId: true, weightKg: true },
   });
   const prevW = new Map(prev.map((l) => [l.exerciseId, l.weightKg]));
+  const prevD = new Map((await prisma.exerciseLog.findMany({
+    where: { day: { lt: toDay(d) }, durationSec: { not: null }, exercise: { routine: { userId: uid(res) } } },
+    orderBy: { day: "desc" },
+    distinct: ["exerciseId"],
+    select: { exerciseId: true, durationSec: true },
+  })).map((l) => [l.exerciseId, l.durationSec]));
   res.json(rs.map((r) => ({
     ...r,
     exercises: r.exercises.map((e) => ({
@@ -108,6 +118,7 @@ app.get("/api/routines", async (req, res) => {
         setsTarget: byEx.get(e.id)?.sets ?? e.sets,
         skipped: byEx.get(e.id)?.skipped ?? false,
         weightKg: byEx.has(e.id) ? byEx.get(e.id)!.weightKg : (prevW.get(e.id) ?? e.weightKg),
+        durationSec: byEx.has(e.id) ? byEx.get(e.id)!.durationSec : (prevD.get(e.id) ?? e.durationSec),
       },
     })),
   })));
@@ -139,7 +150,9 @@ app.post("/api/routines/:id/exercises", async (req, res) => {
 });
 app.patch("/api/exercises/:id", async (req, res) => {
   await ownExercise(+req.params.id, res);
-  const body = ExerciseIn.partial().parse(req.body);
+  const body = ExerciseBase.partial().parse(req.body);
+  const cur = await ownExercise(+req.params.id, res);
+  if ((body.metric ?? cur.metric) === "TIME" && !(body.durationSec !== undefined ? body.durationSec : cur.durationSec)) throw new z.ZodError([]);
   res.json(await prisma.exercise.update({ where: { id: +req.params.id }, data: body }));
 });
 app.delete("/api/exercises/:id", async (req, res) => {
@@ -157,6 +170,7 @@ app.put("/api/exercises/:id/progress", async (req, res) => {
     setsDone: z.coerce.number().int().min(0).max(50).optional(),
     setsTarget: z.coerce.number().int().min(1).max(50).optional(),
     weightKg: z.coerce.number().min(0).max(1000).nullable().optional(),
+    durationSec: z.coerce.number().int().min(1).max(86400).nullable().optional(),
   }).parse(req.body);
   const day = toDay(b.day);
   const cur = await prisma.exerciseLog.findUnique({ where: { exerciseId_day: { exerciseId: id, day } } });
@@ -164,15 +178,17 @@ app.put("/api/exercises/:id/progress", async (req, res) => {
   const done = Math.min(b.setsDone ?? cur?.setsDone ?? 0, target);
   const prevLog = cur ? null : await prisma.exerciseLog.findFirst({ where: { exerciseId: id, day: { lt: day }, weightKg: { not: null } }, orderBy: { day: "desc" } });
   const weight = b.weightKg !== undefined ? b.weightKg : cur ? cur.weightKg : (prevLog?.weightKg ?? ex.weightKg);
+  const prevDur = cur ? null : await prisma.exerciseLog.findFirst({ where: { exerciseId: id, day: { lt: day }, durationSec: { not: null } }, orderBy: { day: "desc" } });
+  const duration = b.durationSec !== undefined ? b.durationSec : cur ? cur.durationSec : (prevDur?.durationSec ?? ex.durationSec);
   await prisma.exerciseLog.upsert({
     where: { exerciseId_day: { exerciseId: id, day } },
-    update: { sets: target, setsDone: done, ...(b.weightKg !== undefined && { weightKg: b.weightKg }) },
-    create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: weight },
+    update: { sets: target, setsDone: done, ...(b.weightKg !== undefined && { weightKg: b.weightKg }), ...(b.durationSec !== undefined && { durationSec: b.durationSec }) },
+    create: { exerciseId: id, day, sets: target, setsDone: done, reps: ex.reps, weightKg: weight, durationSec: duration },
   });
   const [{ count }] = await prisma.$queryRaw<{ count: bigint }[]>`
     SELECT COUNT(*)::bigint AS count FROM "ExerciseLog" WHERE "exerciseId" = ${id} AND NOT "skipped" AND "setsDone" > 0 AND "setsDone" >= "sets"`;
   const updated = await prisma.exercise.update({ where: { id }, data: { timesDone: Number(count) } });
-  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target, weightKg: weight, skipped: cur?.skipped ?? false } });
+  res.json({ ...updated, progress: { day: b.day, setsDone: done, setsTarget: target, weightKg: weight, durationSec: duration, skipped: cur?.skipped ?? false } });
 });
 // Acciones en lote sobre varios ejercicios (todos deben ser del usuario).
 const Ids = z.array(z.coerce.number().int()).min(1).max(200);
@@ -189,7 +205,7 @@ app.post("/api/exercises/bulk/skip", async (req, res) => {
   await prisma.$transaction(owned.map((ex) => prisma.exerciseLog.upsert({
     where: { exerciseId_day: { exerciseId: ex.id, day } },
     update: { skipped: b.skipped },
-    create: { exerciseId: ex.id, day, sets: ex.sets, setsDone: 0, reps: ex.reps, weightKg: ex.weightKg, skipped: b.skipped },
+    create: { exerciseId: ex.id, day, sets: ex.sets, setsDone: 0, reps: ex.reps, weightKg: ex.weightKg, durationSec: ex.durationSec, skipped: b.skipped },
   })));
   const ids = owned.map((e) => e.id);
   await prisma.$executeRaw`UPDATE "Exercise" e SET "timesDone" = (SELECT COUNT(*) FROM "ExerciseLog" l WHERE l."exerciseId" = e.id AND NOT l."skipped" AND l."setsDone" > 0 AND l."setsDone" >= l."sets") WHERE e.id = ANY(${ids}::int[])`;

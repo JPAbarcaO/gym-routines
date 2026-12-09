@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, clearToken, getToken, CATS, type Category, type Exercise, type Measurement, type Parsed, type Profile, type Routine } from './api'
+import { api, clearToken, getToken, CATS, type Category, type Exercise, type Metric, type Measurement, type Parsed, type Profile, type Routine } from './api'
 import { notify, run, SlowServerBanner, Spinner, Toaster } from './toast'
 import './index.css'
 
@@ -18,8 +18,38 @@ const exerciseCats = (day: Category, extra?: Category): Category[] => {
   return [...new Set<Category>(extra ? [...base, extra] : base)]
 }
 
+/** 90 → "1 min 30 s", 45 → "45 s", 1200 → "20 min". */
+const fmtTime = (sec: number) => (sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min${sec % 60 ? ` ${sec % 60} s` : ''}`)
+
+const METRICS: Record<Metric, string> = { WEIGHT: 'Peso (kg)', TIME: 'Tiempo' }
+
+/** Campo de tiempo: número + unidad (seg/min). Entrega segundos al salir del campo o cambiar la unidad. */
+function TimeInput({ value, onCommit, label, disabled }: { value: number | null; onCommit: (sec: number | null) => void; label: string; disabled?: boolean }) {
+  const unitFor = (v: number | null) => (v && v >= 60 && v % 60 === 0 ? 'min' : 'seg')
+  const show = (v: number | null, u: string) => (v == null ? '' : String(u === 'min' ? +(v / 60).toFixed(2) : v))
+  const [unit, setUnit] = useState(unitFor(value))
+  const [txt, setTxt] = useState(show(value, unit))
+  useEffect(() => { const u = unitFor(value); setUnit(u); setTxt(show(value, u)) }, [value])
+  const commit = (t: string, u: string) => {
+    const n = t === '' ? null : Number(t)
+    if (n !== null && !(n > 0)) { setTxt(show(value, unit)); return }
+    const sec = n === null ? null : Math.min(86400, Math.round(u === 'min' ? n * 60 : n))
+    if (sec !== value) onCommit(sec)
+  }
+  return (
+    <span className="time">
+      <input type="number" min={0} step="any" inputMode="decimal" placeholder="0" value={txt} disabled={disabled} aria-label={label}
+        onChange={(e) => setTxt(e.target.value)} onBlur={() => commit(txt, unit)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+      <select aria-label="Unidad de tiempo" value={unit} disabled={disabled} onChange={(e) => { setUnit(e.target.value); commit(txt, e.target.value) }}>
+        <option value="seg">seg</option><option value="min">min</option>
+      </select>
+    </span>
+  )
+}
+
 type ExPatch = Partial<Exercise> & { id: number }
-type SetPatch = { setsDone?: number; setsTarget?: number; weightKg?: number | null }
+type SetPatch = { setsDone?: number; setsTarget?: number; weightKg?: number | null; durationSec?: number | null }
 
 /** Avance = series hechas / series objetivo del día (se actualiza al marcar cada checkbox). */
 const progressOf = (exs: Exercise[]) => {
@@ -52,6 +82,14 @@ function Btn({ onClick, children, ...rest }: { onClick: () => Promise<unknown> |
   )
 }
 
+function MetricSelect({ value, onChange }: { value: Metric; onChange: (m: Metric) => void }) {
+  return (
+    <select aria-label="Medida del ejercicio" value={value} onChange={(e) => onChange(e.target.value as Metric)}>
+      {(Object.keys(METRICS) as Metric[]).map((m) => <option key={m} value={m}>{METRICS[m]}</option>)}
+    </select>
+  )
+}
+
 function CatSelect({ value, onChange, label = 'Categoría', options = ALL_CATS }: { value: Category; onChange: (c: Category) => void; label?: string; options?: Category[] }) {
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as Category)}>
@@ -67,7 +105,7 @@ function CatSelect({ value, onChange, label = 'Categoría', options = ALL_CATS }
  * estado confirmado por el servidor y avisa.
  */
 function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate: (e: ExPatch) => void }) {
-  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg, skipped: false }
+  const p = ex.progress ?? { day, setsDone: 0, setsTarget: ex.sets, weightKg: ex.weightKg, durationSec: ex.durationSec, skipped: false }
   const [kg, setKg] = useState(p.weightKg?.toString() ?? '')
   useEffect(() => { setKg(p.weightKg?.toString() ?? '') }, [p.weightKg, day])
 
@@ -102,7 +140,7 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
 
   const update = (patch: SetPatch) => {
     const target = patch.setsTarget ?? p.setsTarget
-    onUpdate({ id: ex.id, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg, skipped: p.skipped } })
+    onUpdate({ id: ex.id, progress: { day, setsDone: Math.min(patch.setsDone ?? p.setsDone, target), setsTarget: target, weightKg: patch.weightKg !== undefined ? patch.weightKg : p.weightKg, durationSec: patch.durationSec !== undefined ? patch.durationSec : p.durationSec, skipped: p.skipped } })
     wanted.current = { ...wanted.current, ...patch }
     void flush()
   }
@@ -118,14 +156,18 @@ function SetChecks({ ex, day, onUpdate }: { ex: Exercise; day: string; onUpdate:
       ))}
       <button className="plus" disabled={p.setsTarget >= 50} aria-label="Agregar una serie" title="Agregar una serie" onClick={() => update({ setsTarget: p.setsTarget + 1 })}>+</button>
       <span className="muted">{p.setsDone}/{p.setsTarget} series{complete && ' ✓'}</span>
-      <label className="kg">
-        <input type="number" min={0} max={1000} step="0.5" inputMode="decimal" placeholder="0" value={kg}
-          aria-label={`Peso usado en ${ex.name} (kg)`}
-          onChange={(e) => setKg(e.target.value)}
-          onBlur={() => { const v = kg === '' ? null : Number(kg); if (v !== p.weightKg && (v === null || (v >= 0 && v <= 1000))) update({ weightKg: v }) }}
-          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
-        <span className="muted">kg</span>
-      </label>
+      {ex.metric === 'TIME'
+        ? <span className="kg"><TimeInput value={p.durationSec} label={`Tiempo por serie en ${ex.name}`} onCommit={(v) => update({ durationSec: v })} /><span className="muted">/serie</span></span>
+        : (
+          <label className="kg">
+            <input type="number" min={0} max={1000} step="0.5" inputMode="decimal" placeholder="0" value={kg}
+              aria-label={`Peso usado en ${ex.name} (kg)`}
+              onChange={(e) => setKg(e.target.value)}
+              onBlur={() => { const v = kg === '' ? null : Number(kg); if (v !== p.weightKg && (v === null || (v >= 0 && v <= 1000))) update({ weightKg: v }) }}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+            <span className="muted">kg</span>
+          </label>
+        )}
     </div>
   )
 }
@@ -140,7 +182,7 @@ function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Ex
       <label className={'ex pick' + (select.ids.has(ex.id) ? ' picked' : '')}>
         <input type="checkbox" checked={select.ids.has(ex.id)} onChange={() => select.toggle(ex.id)} aria-label={`Seleccionar ${ex.name}`} />
         <span className="grow"><b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
-          <span className="muted"> · {ex.sets}×{ex.reps}</span></span>
+          <span className="muted"> · {ex.metric === 'TIME' ? `${ex.sets} × ${fmtTime(ex.durationSec ?? 0)}` : `${ex.sets}×${ex.reps}`}</span></span>
       </label>
     )
   if (!edit)
@@ -148,7 +190,7 @@ function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Ex
       <div className="ex">
         <div className="grow">
           <b>{ex.name}</b> <span className={'tag ' + ex.category}>{CATS[ex.category]}</span>
-          <div className="muted">{ex.sets}×{ex.reps}{ex.weightKg != null && ` · ${ex.weightKg} kg`} · realizado {ex.timesDone} {ex.timesDone === 1 ? 'vez' : 'veces'}{ex.notes && ` · ${ex.notes}`}</div>
+          <div className="muted">{ex.metric === 'TIME' ? `${ex.sets} × ${fmtTime(ex.durationSec ?? 0)}` : `${ex.sets}×${ex.reps}`}{ex.metric === 'WEIGHT' && ex.weightKg != null && ` · ${ex.weightKg} kg`} · realizado {ex.timesDone} {ex.timesDone === 1 ? 'vez' : 'veces'}{ex.notes && ` · ${ex.notes}`}</div>
           <SetChecks ex={ex} day={day} onUpdate={onUpdate} />
         </div>
         <button aria-label="Editar ejercicio" onClick={() => { setF(ex); setEdit(true) }}>✎</button>
@@ -160,11 +202,17 @@ function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Ex
       <input aria-label="Nombre" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nombre" />
       <CatSelect value={f.category} options={exerciseCats(routineCat, ex.category)} onChange={(category) => setF({ ...f, category })} />
       <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
-      <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
-      <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg ?? ''} onChange={(e) => setF({ ...f, weightKg: num(e.target.value) })} placeholder="kg" />
+      <MetricSelect value={f.metric} onChange={(metric) => setF({ ...f, metric, durationSec: metric === 'TIME' ? f.durationSec ?? 30 : f.durationSec })} />
+      {f.metric === 'TIME'
+        ? <TimeInput value={f.durationSec} label="Tiempo por serie" onCommit={(durationSec) => setF({ ...f, durationSec })} />
+        : <>
+            <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
+            <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg ?? ''} onChange={(e) => setF({ ...f, weightKg: num(e.target.value) })} placeholder="kg" />
+          </>}
       <input aria-label="Notas" value={f.notes ?? ''} onChange={(e) => setF({ ...f, notes: e.target.value || null })} placeholder="Notas" />
-      <Btn className="ok" disabled={!f.name.trim() || f.sets < 1 || f.reps < 1} onClick={async () => {
-        const r = await run(api.editExercise(ex.id, { name: f.name, category: f.category, sets: f.sets, reps: f.reps, weightKg: f.weightKg, notes: f.notes }), 'Ejercicio guardado')
+      <Btn className="ok" disabled={!f.name.trim() || f.sets < 1 || (f.metric === 'WEIGHT' ? f.reps < 1 : !f.durationSec)} onClick={async () => {
+        const time = f.metric === 'TIME'
+        const r = await run(api.editExercise(ex.id, { name: f.name, category: f.category, sets: f.sets, metric: f.metric, reps: time ? 1 : f.reps, weightKg: time ? null : f.weightKg, durationSec: time ? f.durationSec : null, notes: f.notes }), 'Ejercicio guardado')
         if (r) { setEdit(false); reload() }
       }}>Guardar</Btn>
       <button onClick={() => setEdit(false)}>Cancelar</button>
@@ -173,16 +221,22 @@ function ExerciseRow({ ex, day, routineCat, select, onUpdate, reload }: { ex: Ex
 }
 
 function AddExercise({ routineId, routineCat, reload }: { routineId: number; routineCat: Category; reload: () => void }) {
-  const [f, setF] = useState({ name: '', category: routineCat, sets: 3, reps: 10, weightKg: '' })
+  const [f, setF] = useState<{ name: string; category: Category; sets: number; reps: number; weightKg: string; metric: Metric; durationSec: number | null }>({ name: '', category: routineCat, sets: 3, reps: 10, weightKg: '', metric: 'WEIGHT', durationSec: null })
   return (
     <form className="ex form" onSubmit={(e) => e.preventDefault()}>
       <input aria-label="Nuevo ejercicio" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nuevo ejercicio" />
       <CatSelect value={f.category} options={exerciseCats(routineCat)} onChange={(category) => setF({ ...f, category })} />
       <input aria-label="Series" type="number" min={1} value={f.sets} onChange={(e) => setF({ ...f, sets: +e.target.value })} title="Series" />
-      <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
-      <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} placeholder="kg" />
-      <Btn className="ok" type="submit" disabled={!f.name.trim() || f.sets < 1 || f.reps < 1} onClick={async () => {
-        const r = await run(api.addExercise(routineId, { ...f, weightKg: num(f.weightKg) }), 'Ejercicio agregado')
+      <MetricSelect value={f.metric} onChange={(metric) => setF({ ...f, metric, durationSec: metric === 'TIME' ? f.durationSec ?? 30 : f.durationSec })} />
+      {f.metric === 'TIME'
+        ? <TimeInput value={f.durationSec} label="Tiempo por serie" onCommit={(durationSec) => setF({ ...f, durationSec })} />
+        : <>
+            <input aria-label="Repeticiones" type="number" min={1} value={f.reps} onChange={(e) => setF({ ...f, reps: +e.target.value })} title="Reps" />
+            <input aria-label="Peso en kg" type="number" min={0} step="0.5" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} placeholder="kg" />
+          </>}
+      <Btn className="ok" type="submit" disabled={!f.name.trim() || f.sets < 1 || (f.metric === 'WEIGHT' ? f.reps < 1 : !f.durationSec)} onClick={async () => {
+        const time = f.metric === 'TIME'
+        const r = await run(api.addExercise(routineId, { name: f.name, category: f.category, sets: f.sets, metric: f.metric, reps: time ? 1 : f.reps, weightKg: time ? null : num(f.weightKg), durationSec: time ? f.durationSec : null }), 'Ejercicio agregado')
         if (r) { setF({ ...f, name: '' }); reload() }
       }}>+ Agregar</Btn>
     </form>
@@ -216,11 +270,11 @@ function RoutineCard({ r, day, coreLibrary, select, onUpdate, reload }: { r: Rou
         <select className="corepick" aria-label="Agregar un ejercicio de core ya usado" value="" onChange={async (e) => {
           const c = addable.find((x) => String(x.id) === e.target.value)
           if (!c) return
-          const ok = await run(api.addExercise(r.id, { name: c.name, category: 'CORE', sets: c.sets, reps: c.reps, weightKg: c.weightKg, notes: c.notes }), `Core "${c.name}" agregado`)
+          const ok = await run(api.addExercise(r.id, { name: c.name, category: 'CORE', sets: c.sets, reps: c.reps, weightKg: c.weightKg, metric: c.metric, durationSec: c.durationSec, notes: c.notes }), `Core "${c.name}" agregado`)
           if (ok) reload()
         }}>
           <option value="">+ Agregar core ya usado…</option>
-          {addable.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.sets}×{c.reps})</option>)}
+          {addable.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.metric === 'TIME' ? `${c.sets} × ${fmtTime(c.durationSec ?? 0)}` : `${c.sets}×${c.reps}`})</option>)}
         </select>
       )}
     </section>
@@ -247,7 +301,7 @@ function PhotoImport({ reload }: { reload: () => void }) {
         setBusy(true); setParsed(null)
         const r = await run(api.fromImage(file))
         setBusy(false)
-        if (r) { setParsed(r); notify('ok', `Se leyeron ${r.exercises.length} ejercicios. Revísalos antes de guardar`) }
+        if (r) { setParsed({ ...r, exercises: r.exercises.map((x) => (x.metric === 'TIME' ? { ...x, durationSec: x.durationSec || 30, reps: 1, weightKg: null } : { ...x, metric: 'WEIGHT', durationSec: null })) }); notify('ok', `Se leyeron ${r.exercises.length} ejercicios. Revísalos antes de guardar`) }
       }} />
       {busy && <Spinner label="Leyendo la imagen con IA…" />}
       {parsed && (
@@ -259,8 +313,13 @@ function PhotoImport({ reload }: { reload: () => void }) {
               <input aria-label="Nombre" value={x.name} onChange={(e) => upd(i, { name: e.target.value })} />
               <CatSelect value={x.category} onChange={(category) => upd(i, { category })} />
               <input aria-label="Series" type="number" min={1} value={x.sets} onChange={(e) => upd(i, { sets: +e.target.value })} />
-              <input aria-label="Repeticiones" type="number" min={1} value={x.reps} onChange={(e) => upd(i, { reps: +e.target.value })} />
-              <input aria-label="Peso en kg" type="number" value={x.weightKg ?? ''} onChange={(e) => upd(i, { weightKg: num(e.target.value) })} placeholder="kg" />
+              <MetricSelect value={x.metric ?? 'WEIGHT'} onChange={(metric) => upd(i, { metric, durationSec: metric === 'TIME' ? x.durationSec ?? 30 : null })} />
+              {x.metric === 'TIME'
+                ? <TimeInput value={x.durationSec} label="Tiempo por serie" onCommit={(durationSec) => upd(i, { durationSec })} />
+                : <>
+                    <input aria-label="Repeticiones" type="number" min={1} value={x.reps} onChange={(e) => upd(i, { reps: +e.target.value })} />
+                    <input aria-label="Peso en kg" type="number" value={x.weightKg ?? ''} onChange={(e) => upd(i, { weightKg: num(e.target.value) })} placeholder="kg" />
+                  </>}
               <button aria-label="Quitar ejercicio" className="danger" onClick={() => setParsed({ ...parsed, exercises: parsed.exercises.filter((_, j) => j !== i) })}>🗑</button>
             </div>
           ))}

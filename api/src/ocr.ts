@@ -5,6 +5,8 @@ export interface ParsedExercise {
   sets: number;
   reps: number;
   weightKg: number | null;
+  metric: "WEIGHT" | "TIME";
+  durationSec: number | null;
   notes: string | null;
 }
 export interface ParsedRoutine {
@@ -13,8 +15,8 @@ export interface ParsedRoutine {
 }
 
 const PROMPT = `Eres un lector de rutinas de gimnasio escritas a mano (en español). Lee la imagen y devuelve SOLO JSON con esta forma:
-{"routineName": string, "exercises": [{"name": string, "category": "UPPER"|"CORE"|"LOWER"|"FULL_BODY", "sets": number, "reps": number, "weightKg": number|null, "notes": string|null}]}
-Reglas: "3x12" = 3 series de 12 reps. category: UPPER=pecho/espalda/hombro/brazo, LOWER=piernas/glúteos, CORE=abdomen/lumbar, FULL_BODY=el resto. Si no hay dato, usa sets=3, reps=10, weightKg=null. No inventes ejercicios ilegibles.`;
+{"routineName": string, "exercises": [{"name": string, "category": "UPPER"|"CORE"|"LOWER"|"FULL_BODY", "sets": number, "reps": number, "weightKg": number|null, "metric": "WEIGHT"|"TIME", "durationSec": number|null, "notes": string|null}]}
+Reglas: "3x12" = 3 series de 12 reps. category: UPPER=pecho/espalda/hombro/brazo, LOWER=piernas/glúteos, CORE=abdomen/lumbar, FULL_BODY=el resto. Si un ejercicio se mide por tiempo (planchas, cardio, "30s", "1 min", "20 min"), usa metric="TIME", durationSec=segundos por serie (1 min = 60), reps=1 y weightKg=null; si no, metric="WEIGHT" y durationSec=null. Si no hay dato, usa sets=3, reps=10, weightKg=null. No inventes ejercicios ilegibles.`;
 
 export const configuredModels = () =>
   (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite").split(",").map((m) => m.trim()).filter(Boolean);

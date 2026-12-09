@@ -15,6 +15,11 @@ enum Category {
   FULL_BODY
 }
 
+enum Metric {
+  WEIGHT // series x repeticiones con peso (kg)
+  TIME   // series x duración (planchas, cardio)
+}
+
 enum Sex {
   MALE
   FEMALE
@@ -51,6 +56,8 @@ model Exercise {
   sets       Int           @default(3)
   reps       Int           @default(10)
   weightKg   Float?
+  metric     Metric        @default(WEIGHT)
+  durationSec Int?         // objetivo por serie cuando metric = TIME
   notes      String?
   timesDone  Int           @default(0) // veces realizadas
   logs       ExerciseLog[]
@@ -66,6 +73,7 @@ model ExerciseLog {
   setsDone   Int      @default(0) // series marcadas como hechas
   reps       Int
   weightKg   Float?
+  durationSec Int?         // tiempo real usado ese día (metric = TIME)
   skipped    Boolean  @default(false) // quitado de ese día (no se borra de la rutina)
 
   @@unique([exerciseId, day])
